@@ -525,7 +525,6 @@ export function FilesPage() {
         readUrl={`/files/${viewingFile.id}/download`}
         saveUrl={`/files/${viewingFile.id}/content`}
         maxUploadBytes={uploadLimitBytes}
-        manageExpiry
         offlineFolderId={viewingFile.folderId}
         canEdit={uploadPolicyQuery.data?.entitlements.canEditDocuments ?? false}
         canDownload

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
+  ArrowLeft,
   Activity,
   ArrowRight,
   Bell,
@@ -414,6 +415,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     ? `${nameParts[0][0]}${nameParts[nameParts.length - 1]?.[0]}`
     : nameParts[0]?.slice(0, 2) ?? "").toUpperCase();
   const isBusinessPage = pathname.startsWith("/workspace");
+  const showMobileBack = pathname !== "/dashboard";
+  function goBack() {
+    const historyState: unknown = window.history.state;
+    const historyIndex = typeof historyState === "object" && historyState !== null && "idx" in historyState
+      ? historyState.idx
+      : undefined;
+    if (typeof historyIndex === "number" && historyIndex > 0) navigate(-1);
+    else navigate("/dashboard");
+  }
   const pageTitle = pathname === "/favorites" || pathname === "/starred" ? "Favourites" : pathname === "/trash" ? "Recycle Bin" : pathname.startsWith("/settings") ? "Account settings" : pathname.startsWith("/scanner") ? "Document scanner" : pathname === "/calendar" ? "Calendar" : pathname === "/workspace/calendar" ? "Shared calendar" : pathname === "/notes" ? "IMARA Notes" : pathname === "/workspace/notes" ? "Shared notes" : pathname === "/tasks" ? "IMARA Tasks" : pathname === "/workspace/tasks" ? "Shared tasks" : pathname === "/meetings" ? "Meeting Room" : pathname === "/workspace/meetings" ? "Shared meetings" : pathname === "/workspace/forms" ? "Workspace forms" : pathname === "/workspace/file-deliveries" ? "Private files" : pathname === "/file-requests" ? "Request files" : pathname === "/documents" ? "Forms & documents" : pathname === "/document-tools" ? "Document tools" : pathname.startsWith("/files") ? "Your files" : pathname.startsWith("/events") ? "Events" : pathname.startsWith("/workspace/chat") ? "Team chat" : pathname.startsWith("/workspace/signatures") ? "Signatures" : pathname.startsWith("/workspace/approvals") ? "Approvals" : pathname.startsWith("/workspace/reminders") ? "Reminders" : pathname.startsWith("/workspace/team/invite") ? "Invite a teammate" : pathname.startsWith("/workspace/team") ? "Your team" : pathname.startsWith("/workspace/invitations") ? "Invitations" : pathname.startsWith("/workspace/activity") ? "Activity" : pathname.startsWith("/workspace/roles") ? "Workspace roles" : pathname === "/workspace" && !businessWorkspace ? "Set up workspace" : isBusinessPage ? "Shared files" : "Overview";
   const workspaceName = isBusinessPage ? businessWorkspace?.name ?? "Business space" : "Personal space";
   const renderNotificationControl = () => (
@@ -446,6 +456,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="app-frame min-h-screen bg-imara-paper">
       <header className="mobile-topbar">
+        {showMobileBack && <button className="icon-button mobile-topbar-back" type="button" aria-label="Go back" onClick={goBack}><ArrowLeft size={18} /></button>}
         <Link to="/dashboard" className="brand-lockup" aria-label="imara home"><BrandIdentity /></Link>
         <div className="mobile-topbar-actions">
           {renderNotificationControl()}
@@ -481,6 +492,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           </NavLink>
           <NavLink to="/documents" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <FileSignature size={17} strokeWidth={1.8} /><span>Forms &amp; documents</span>
+          </NavLink>
+          <NavLink to="/document-tools" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
+            <FileText size={17} strokeWidth={1.8} /><span>Document tools</span>
           </NavLink>
           <NavLink to="/calendar" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <CalendarDays size={17} strokeWidth={1.8} /><span>Calendar</span>

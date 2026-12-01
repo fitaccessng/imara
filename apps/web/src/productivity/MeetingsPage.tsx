@@ -5,6 +5,7 @@ import { apiRequest } from "../lib/api";
 import { PageShell } from "../pages/PageShell";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
 import { fileLabel, type CalendarLink, type Meeting, type ProductivityFile } from "./types";
+import { draftMeetingOutcomes, transcribeAudioFile } from "./localDictation";
 import "./mobileCreateForms.css";
 
 type MeetingDraft = {
@@ -47,6 +48,18 @@ function newDraft(): MeetingDraft {
   };
 }
 
+function meetingStateLabel(meeting: Meeting) {
+  if (meeting.endedAt) return "Done";
+  if (!meeting.startedAt || new Date(meeting.startedAt).getTime() > Date.now()) return "Not started";
+  return "In progress";
+}
+
+function meetingStateClass(meeting: Meeting) {
+  if (meeting.endedAt) return "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200";
+  if (!meeting.startedAt || new Date(meeting.startedAt).getTime() > Date.now()) return "bg-slate-100 text-slate-700 ring-1 ring-slate-200";
+  return "bg-sky-50 text-sky-800 ring-1 ring-sky-200";
+}
+
 export function MeetingsPage({ shared = false }: { shared?: boolean }) {
   const { workspaces, workspace, workspacesQuery, selectWorkspace } = useWorkspaceScope();
   const queryClient = useQueryClient();
@@ -59,6 +72,8 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
   const [recording, setRecording] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordingError, setRecordingError] = useState("");
+  const [transcriptionStatus, setTranscriptionStatus] = useState("");
+  const transcriptionAbortRef = useRef<AbortController | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
   const recorderRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[] } | null>(null);
 
@@ -150,6 +165,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
   }
 
   async function uploadRecording(file: File) {
+    const transcriptBeforeUpload = draft?.transcript ?? "";
     setRecordingBusy(true);
     setRecordingError("");
     try {
@@ -158,9 +174,30 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
       const result = await apiRequest<ProductivityFile>(filesPath, { method: "POST", body: data });
       setDraft((current) => current ? { ...current, recordingFileId: result.id } : current);
       await queryClient.invalidateQueries({ queryKey: ["productivity-files", scopeId ?? "personal"] });
+      const controller = new AbortController();
+      transcriptionAbortRef.current?.abort();
+      transcriptionAbortRef.current = controller;
+      setTranscriptionStatus("Loading the on-device speech model…");
+      const transcript = await transcribeAudioFile(file, setTranscriptionStatus, controller.signal);
+      const outcomes = draftMeetingOutcomes(transcript);
+      setDraft((current) => {
+        if (!current) return current;
+        const keepTranscript = current.transcript.trim() && current.transcript !== transcriptBeforeUpload;
+        return {
+          ...current,
+          transcript: keepTranscript ? current.transcript : transcript,
+          summary: current.summary.trim() || outcomes.summary,
+          decisionsText: current.decisionsText.trim() || outcomes.decisions.join("\n"),
+          actionItemsText: current.actionItemsText.trim() || outcomes.actionItems.join("\n"),
+        };
+      });
     } catch (cause) {
-      setRecordingError(cause instanceof Error ? cause.message : "The recording could not be uploaded.");
+      if (!(cause instanceof DOMException && cause.name === "AbortError")) {
+        setRecordingError(cause instanceof Error ? cause.message : "The recording could not be processed.");
+      }
     } finally {
+      transcriptionAbortRef.current = null;
+      setTranscriptionStatus("");
       setRecordingBusy(false);
       setFileInputKey((key) => key + 1);
     }
@@ -222,7 +259,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
     <PageShell
       eyebrow={shared ? "BUSINESS WORKSPACE" : "PERSONAL SPACE"}
       title="IMARA Meeting Room"
-      description="Keep recordings, manually written transcripts, decisions and follow-up tasks together."
+      description="Keep recordings, locally transcribed notes, decisions and follow-up tasks together."
     >
       <main className="mx-auto max-w-[1100px] space-y-5 pb-10">
         {shared && workspaces.length > 1 && <label className="flex flex-wrap items-center gap-3 text-sm text-slate-600">Workspace
@@ -238,7 +275,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
                     : meetingsQuery.isError ? <p role="alert" className="rounded-2xl bg-white p-6 text-sm text-red-700">{meetingsQuery.error.message}</p>
                       : meetingsQuery.data?.length ? meetingsQuery.data.map((meeting) => (
                         <article key={meeting.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                          <div className="flex flex-wrap items-start justify-between gap-3"><button onClick={() => edit(meeting)} className="min-w-0 flex-1 text-left"><h2 className="font-semibold text-slate-900">{meeting.title}</h2><p className="mt-1 text-xs text-slate-500">{meeting.startedAt ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(meeting.startedAt)) : "No date set"}{meeting.calendarEvent ? ` · Calendar: ${meeting.calendarEvent.title}` : ""}</p>{meeting.summary && <p className="mt-3 text-sm leading-6 text-slate-600">{meeting.summary}</p>}</button><div className="flex gap-1"><button type="button" aria-label={`Edit ${meeting.title}`} onClick={() => edit(meeting)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Save size={16} /></button><button type="button" aria-label={`Delete ${meeting.title}`} onClick={() => { if (window.confirm(`Delete “${meeting.title}”?`)) remove.mutate(meeting.id); }} className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button></div></div>
+                          <div className="flex flex-wrap items-start justify-between gap-3"><button onClick={() => edit(meeting)} className="min-w-0 flex-1 text-left" aria-label={`Open ${meeting.title} and its after-meeting notes`}><div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-slate-900">{meeting.title}</h2><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${meetingStateClass(meeting)}`}>{meetingStateLabel(meeting)}</span></div><p className="mt-1 text-xs text-slate-500">{meeting.startedAt ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(meeting.startedAt)) : "No date set"}{meeting.calendarEvent ? ` · Calendar: ${meeting.calendarEvent.title}` : ""}</p>{meeting.summary && <p className="mt-3 text-sm leading-6 text-slate-600">{meeting.summary}</p>}</button><div className="flex gap-1"><button type="button" aria-label={`Edit ${meeting.title}`} onClick={() => edit(meeting)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Save size={16} /></button><button type="button" aria-label={`Delete ${meeting.title}`} onClick={() => { if (window.confirm(`Delete “${meeting.title}”?`)) remove.mutate(meeting.id); }} className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button></div></div>
                           <div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-slate-100 px-2.5 py-1">{meeting.transcript ? "Transcript saved" : "No transcript"}</span>{meeting.recordingFile && <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-800">{fileLabel(meeting.recordingFile)}</span>}{meeting.decisions.length > 0 && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-800">{meeting.decisions.length} decisions</span>}</div>
                           {meeting.actionItems.length > 0 && <div className="mt-4 space-y-2 border-t border-slate-100 pt-3"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Action items</p>{meeting.actionItems.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="text-slate-700">{item.title}</span><button type="button" disabled={Boolean(item.personalTaskId || item.workspaceTaskId) || createTask.isPending} onClick={() => createTask.mutate({ meetingId: meeting.id, actionItemId: item.id })} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50">{item.personalTaskId || item.workspaceTaskId ? "Task created" : "Create task"}</button></div>)}</div>}
                         </article>
@@ -268,6 +305,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
                         aria-label="Close meeting editor"
                         onClick={() => {
                           if (recording) stopRecording();
+                          transcriptionAbortRef.current?.abort();
                           setDraft(null);
                         }}
                         className="meetings-mobile-close inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50"
@@ -331,12 +369,13 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
                     </label>
 
                     {draft.id && (
-                      <section className="meetings-mobile-follow-up space-y-4 border-t border-slate-100 pt-5">
+                      <section className="meetings-mobile-follow-up space-y-4 border-t border-slate-100 pt-5" aria-label="After the meeting notes and outcomes">
                         <div>
                           <p className="text-[10px] font-bold uppercase tracking-[.15em] text-slate-400">
                             AFTER THE MEETING
                           </p>
                           <h3 className="mt-1 text-base font-semibold text-slate-900">Notes & outcomes</h3>
+                          <p className="mt-1 text-xs text-slate-500">Transcription and draft outcomes run locally on this device. Review and edit the suggestions before saving.</p>
                         </div>
                         <label className="block text-sm font-medium text-slate-700">
                           Transcript
@@ -345,7 +384,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
                             onChange={(event) => setDraft({ ...draft, transcript: event.target.value })}
                             maxLength={100000}
                             rows={5}
-                            placeholder="Enter or paste a transcript. Meeting audio is not transcribed automatically."
+                            placeholder="Upload or record audio to create a local transcript, or type one here."
                             className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3"
                           />
                         </label>
@@ -424,7 +463,7 @@ export function MeetingsPage({ shared = false }: { shared?: boolean }) {
                               </button>
                             )}
                           </div>
-                          {recordingBusy && <p className="mt-2 text-xs text-slate-500">Uploading recording…</p>}
+                          {recordingBusy && <p role="status" className="mt-2 text-xs text-slate-500">{transcriptionStatus || "Uploading recording…"}</p>}
                           {draft.recordingFileId && (
                             <p className="mt-2 text-xs text-emerald-700">Recording uploaded and ready to link.</p>
                           )}

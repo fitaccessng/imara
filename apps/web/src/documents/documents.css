@@ -779,3 +779,45 @@
   .document-studio-page-copy h1 { font-size: 34px; }
   .document-editor-intro h2 { font-size: 20px; }
 }
+
+.document-editor-close-mobile { display: none; }
+
+@media (max-width: 640px) {
+  .document-studio-editor {
+    position: fixed;
+    z-index: 80;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding-top: env(safe-area-inset-top);
+    box-shadow: none !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .document-studio-editor .document-editor-topbar {
+    position: sticky;
+    z-index: 3;
+    top: 0;
+    background: rgb(248 250 252 / 96%);
+    backdrop-filter: blur(12px);
+  }
+
+  .document-history-button { display: none !important; }
+  .document-editor-close-mobile {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: none;
+    place-items: center;
+    border: 1px solid #dfe6ee;
+    border-radius: 10px;
+    background: #fff;
+    color: #526579;
+    cursor: pointer;
+  }
+}

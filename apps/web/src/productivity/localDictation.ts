@@ -41,6 +41,32 @@ export function appendDictationText(current: string, transcript: string) {
   return `${existing}${separator}${remainder}`;
 }
 
+export interface MeetingOutcomeDraft {
+  summary: string;
+  decisions: string[];
+  actionItems: string[];
+}
+
+export function draftMeetingOutcomes(transcript: string): MeetingOutcomeDraft {
+  const sentences = transcript
+    .replace(/\r/g, "\n")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim().replace(/^[-•\s]+/, ""))
+    .filter((sentence) => sentence.length >= 8);
+  const decisionPattern = /\b(?:decided|decision|agreed|agree to|approved|confirmed|go with|will proceed)\b/i;
+  const actionPattern = /\b(?:action item|follow[- ]?up|send|share|prepare|review|schedule|complete|deliver|assign|submit|contact|call|book|create|update|draft|need to|should|must|will)\b/i;
+  const decisions = sentences.filter((sentence) => decisionPattern.test(sentence)).slice(0, 8);
+  const actionItems = sentences
+    .filter((sentence) => actionPattern.test(sentence) && !decisionPattern.test(sentence))
+    .slice(0, 8);
+
+  return {
+    summary: sentences.slice(0, 3).join(" "),
+    decisions,
+    actionItems,
+  };
+}
+
 function createTranscriber(onStatus: (status: string) => void) {
   return import("@huggingface/transformers").then(async ({ env, pipeline }) => {
     if (typeof caches === "undefined") {
@@ -110,6 +136,57 @@ function joinSamples(first: Float32Array, second: Float32Array) {
   joined.set(first);
   joined.set(second, first.length);
   return joined;
+}
+
+export async function transcribeAudioFile(
+  file: File,
+  onStatus: (status: string) => void,
+  signal: AbortSignal,
+) {
+  if (typeof AudioContext === "undefined" || typeof OfflineAudioContext === "undefined") {
+    throw new Error("Audio processing is not supported in this browser.");
+  }
+  if (!file.type.startsWith("audio/")) {
+    throw new Error("Choose a supported audio recording.");
+  }
+  if (file.size === 0) throw new Error("The audio recording is empty.");
+  if (signal.aborted) throw new DOMException("Transcription cancelled.", "AbortError");
+
+  const transcriber = await getTranscriber(onStatus);
+  if (signal.aborted) throw new DOMException("Transcription cancelled.", "AbortError");
+  onStatus("Preparing audio locally…");
+
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await file.arrayBuffer());
+    if (signal.aborted) throw new DOMException("Transcription cancelled.", "AbortError");
+    const mono = new Float32Array(decoded.length);
+    for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+      const channelData = decoded.getChannelData(channel);
+      for (let index = 0; index < decoded.length; index += 1) {
+        mono[index] += channelData[index] / decoded.numberOfChannels;
+      }
+    }
+
+    const samples = await resampleAudio(mono, decoded.sampleRate);
+    const chunkLength = SAMPLE_RATE * 30;
+    const overlapLength = SAMPLE_RATE;
+    let transcript = "";
+
+    for (let start = 0; start < samples.length; start += chunkLength - overlapLength) {
+      if (signal.aborted) throw new DOMException("Transcription cancelled.", "AbortError");
+      const chunk = samples.subarray(start, Math.min(start + chunkLength, samples.length));
+      const result = await transcriber(chunk, { sampling_rate: SAMPLE_RATE });
+      if (signal.aborted) throw new DOMException("Transcription cancelled.", "AbortError");
+      transcript = appendDictationText(transcript, result.text);
+      onStatus(`Transcribing audio locally · ${Math.min(100, Math.round(((start + chunk.length) / samples.length) * 100))}%`);
+    }
+
+    if (!transcript.trim()) throw new Error("No speech was detected in the recording.");
+    return transcript.trim();
+  } finally {
+    if (context.state !== "closed") await context.close();
+  }
 }
 
 function popSamples(

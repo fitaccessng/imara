@@ -42,9 +42,9 @@ const STATUS_META: Record<
   }
 > = {
   TODO: {
-    label: "To do",
+    label: "Not started",
     badgeClass: "bg-slate-100 text-slate-700 ring-1 ring-slate-200/80",
-    barClass: "bg-[#09294b]",
+    barClass: "bg-slate-400",
   },
   IN_PROGRESS: {
     label: "In progress",
@@ -64,7 +64,7 @@ const STATUS_META: Record<
 };
 
 const statuses: Array<{ value: TaskStatus; label: string }> = [
-  { value: "TODO", label: "To do" },
+  { value: "TODO", label: "Not started" },
   { value: "IN_PROGRESS", label: "In progress" },
   { value: "BLOCKED", label: "Blocked" },
   { value: "DONE", label: "Done" },
@@ -74,6 +74,24 @@ function localDate(value: string | null) {
   if (!value) return "";
   const date = new Date(value);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function taskDueMeta(task: Task) {
+  if (!task.dueAt) return null;
+  const dueDate = new Date(task.dueAt);
+  if (Number.isNaN(dueDate.getTime())) return null;
+  const dueDay = new Date(dueDate);
+  dueDay.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const daysUntilDue = Math.round((dueDay.getTime() - today.getTime()) / 86_400_000);
+  if (task.status !== "DONE" && daysUntilDue < 0) {
+    return { label: "Overdue", className: "bg-rose-50 text-rose-800 ring-1 ring-rose-200" };
+  }
+  if (task.status !== "DONE" && daysUntilDue <= 3) {
+    return { label: daysUntilDue === 0 ? "Due today" : "Due soon", className: "bg-amber-50 text-amber-800 ring-1 ring-amber-200" };
+  }
+  return { label: "Due", className: "bg-slate-100 text-slate-700 ring-1 ring-slate-200" };
 }
 
 function emptyDraft(): TaskDraft {
@@ -364,6 +382,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                   <div className="space-y-3">
                     {filteredTasks.map((task) => {
                       const meta = STATUS_META[task.status];
+                      const dueMeta = taskDueMeta(task);
                       const isSelected = draft?.id === task.id;
                       const isDone = task.status === "DONE";
 
@@ -423,10 +442,10 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                                   {meta.label}
                                 </span>
 
-                                {task.dueAt && (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-[#ff9300]/10 px-2.5 py-1 text-[#9a5200]">
+                                {task.dueAt && dueMeta && (
+                                  <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ${dueMeta.className}`}>
                                     <CalendarClock size={13} />
-                                    Due{" "}
+                                    {dueMeta.label} ·{" "}
                                     {new Intl.DateTimeFormat(undefined, {
                                       dateStyle: "medium",
                                     }).format(new Date(task.dueAt))}

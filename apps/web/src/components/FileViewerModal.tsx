@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { CalendarClock, Download, FileText, LoaderCircle, Printer, Save, Upload, X, CloudDownload, Check, ScanText, Maximize2, Minimize2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Download, FileText, LoaderCircle, Printer, Save, Upload, X, CloudDownload, Check, ScanText, Maximize2, Minimize2 } from "lucide-react";
 import { apiBlob, apiRequest } from "../lib/api";
 import { OfficePreviewEditor } from "./OfficePreviewEditor";
 import { saveOfflineFile, type OfflineScope } from "../offline/offlineFiles";
@@ -11,7 +11,6 @@ export interface ViewableFile {
   id: string;
   name: string;
   mimeType: string;
-  expiresAt?: string | null;
   initialContentDraft?: boolean;
 }
 
@@ -26,7 +25,6 @@ interface FileViewerModalProps {
   canDownload: boolean;
   onDownload: () => void;
   maxUploadBytes?: number;
-  manageExpiry?: boolean;
   offlineScope?: OfflineScope;
   offlineFolderId?: string | null;
 }
@@ -44,7 +42,7 @@ function isOfficeDocument(file: ViewableFile) {
   return ["csv", "doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx", "wps"].includes(extension ?? "");
 }
 
-export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${file.id}/ocr-text`, onClose, onSaved, canEdit, canDownload, onDownload, maxUploadBytes, manageExpiry = false, offlineScope, offlineFolderId = null }: FileViewerModalProps) {
+export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${file.id}/ocr-text`, onClose, onSaved, canEdit, canDownload, onDownload, maxUploadBytes, offlineScope, offlineFolderId = null }: FileViewerModalProps) {
   const { user } = useAuth();
   const [blob, setBlob] = useState<Blob | null>(null);
   const [text, setText] = useState("");
@@ -63,10 +61,6 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
   const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
   const [ocrError, setOcrError] = useState("");
   const [ocrComplete, setOcrComplete] = useState(false);
-  const [expiryDate, setExpiryDate] = useState(file.expiresAt?.slice(0, 10) ?? "");
-  const [expiryError, setExpiryError] = useState("");
-  const [expiryFeedback, setExpiryFeedback] = useState("");
-  const [savingExpiry, setSavingExpiry] = useState(false);
   const uploadController = useRef<AbortController | null>(null);
   const officeDocument = isOfficeDocument(file);
   const canEditContent = canEdit || initialContentDraft;
@@ -117,9 +111,6 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     setOcrProgress(null);
     setOcrError("");
     setOcrComplete(false);
-    setExpiryDate(file.expiresAt?.slice(0, 10) ?? "");
-    setExpiryError("");
-    setExpiryFeedback("");
   }, [file.id]);
 
   useEffect(() => {
@@ -253,25 +244,6 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     }
   }
 
-  async function saveExpiry(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSavingExpiry(true);
-    setExpiryError("");
-    setExpiryFeedback("");
-    try {
-      await apiRequest(`/files/${encodeURIComponent(file.id)}/expiry`, {
-        method: "PATCH",
-        body: JSON.stringify({ expiresAt: expiryDate || null }),
-      });
-      await onSaved();
-      setExpiryFeedback(expiryDate ? "Expiry date saved." : "Expiry date removed.");
-    } catch (reason) {
-      setExpiryError(reason instanceof Error ? reason.message : "The expiry date could not be saved.");
-    } finally {
-      setSavingExpiry(false);
-    }
-  }
-
   const image = file.mimeType.startsWith("image/");
   const pdf = file.mimeType === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
   const audio = file.mimeType.startsWith("audio/");
@@ -283,6 +255,10 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     }}>
       <section className={`file-viewer-dialog${fullScreen ? " is-fullscreen" : ""}`} role="dialog" aria-modal="true" aria-labelledby="file-viewer-title">
         <header className="file-viewer-header">
+          <button className="file-viewer-back-button" type="button" onClick={requestClose} disabled={saving}>
+            <ArrowLeft size={17} />
+            <span>Back</span>
+          </button>
           <div className="file-viewer-file"><span><FileText size={17} /></span><div><h2 id="file-viewer-title">{file.name}</h2><p>{initialContentDraft ? "New document · save to create its first version" : file.name.toLowerCase().endsWith(".docx") ? "Word editor" : editableText ? "Text editor" : "File preview"}</p></div></div>
           <div className="file-viewer-actions">
             <button
@@ -323,14 +299,6 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
         {ocrProgress && <div className="file-ocr-progress" role="status"><span>{ocrProgress.label}</span><div><i style={{ width: `${ocrProgress.percent}%` }} /></div><small>Document processing happens on this device. Extracted text will be stored in IMARA so you can search it across devices.</small></div>}
         {ocrComplete && <p className="file-ocr-success" role="status"><Check size={14} />Text recognised. You can now find this file by searching its contents.</p>}
         {ocrError && <p className="form-alert file-viewer-error" role="alert">{ocrError}</p>}
-        {manageExpiry && <form className="file-expiry-editor" onSubmit={(event) => void saveExpiry(event)}>
-          <label htmlFor={`file-expiry-${file.id}`}><CalendarClock size={16} /><span><strong>Document expiry</strong><small>Optional reminder date. IMARA won’t infer dates from the document.</small></span></label>
-          <input id={`file-expiry-${file.id}`} type="date" value={expiryDate} onChange={(event) => { setExpiryDate(event.target.value); setExpiryFeedback(""); }} />
-          <button type="submit" className="button button-outline" disabled={savingExpiry || expiryDate === (file.expiresAt?.slice(0, 10) ?? "")}>{savingExpiry ? "Saving…" : "Save date"}</button>
-          {expiryDate && <button type="button" className="file-expiry-clear" disabled={savingExpiry} onClick={() => { setExpiryDate(""); setExpiryFeedback(""); }}>Clear</button>}
-          {expiryError && <span className="file-expiry-feedback file-expiry-error" role="alert">{expiryError}</span>}
-          {expiryFeedback && <span className="file-expiry-feedback" role="status">{expiryFeedback}</span>}
-        </form>}
         <div className="file-viewer-content">
           {loading ? <div className="file-viewer-state"><LoaderCircle size={20} className="file-viewer-spinner" />Opening file…</div>
             : officeDocument && blob ? <OfficePreviewEditor

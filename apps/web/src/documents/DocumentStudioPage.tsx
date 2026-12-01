@@ -17,10 +17,12 @@ import {
   Printer,
   Send,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiRequest } from "../lib/api";
+import "./documents.css";
 
 type DocumentKind = "FORM" | "AGREEMENT" | "INVOICE";
 type QuestionKind = "SHORT_ANSWER" | "PARAGRAPH" | "MULTIPLE_CHOICE" | "CHECKBOXES" | "EMAIL" | "NUMBER";
@@ -68,6 +70,8 @@ interface StudioDocument {
 }
 
 type PublicDocument = Pick<StudioDocument, "id" | "type" | "title" | "description" | "content">;
+
+const invoiceCurrencies = ["NGN", "USD", "GBP", "EUR", "GHS", "KES", "ZAR", "CAD", "AUD", "INR"] as const;
 
 interface FormResponse {
   id: string;
@@ -391,7 +395,7 @@ export function DocumentStudioPage() {
   );
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-white text-slate-900">
+    <main className={`document-studio-page min-h-screen overflow-x-hidden bg-white text-slate-900${selectedId ? " has-active-document" : ""}`}>
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {/* Header & Styled Creation Buttons */}
         <header className="mb-8 space-y-6 border-b border-slate-200 pb-8">
@@ -605,20 +609,32 @@ export function DocumentStudioPage() {
             </div>
           </div>
         ) : (
-          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <section className="document-studio-editor overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
             {/* Editor Top Bar */}
-            <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6">
+            <div className="document-editor-topbar flex flex-col gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6">
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <button
                   type="button"
+                  className="document-history-button inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
                   onClick={() => {
                     setSelectedId("");
                     setEditing(null);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
                 >
                   <ArrowLeft size={14} />
                   <span>History</span>
+                </button>
+                <button
+                  type="button"
+                  className="document-editor-close-mobile"
+                  aria-label="Cancel and close document editor"
+                  title="Cancel and close"
+                  onClick={() => {
+                    setSelectedId("");
+                    setEditing(null);
+                  }}
+                >
+                  <X size={18} />
                 </button>
 
                 <div
@@ -1193,12 +1209,14 @@ function InvoiceEditor({
           </label>
           <label className="space-y-1">
             <span className="text-xs font-medium text-slate-600">Currency</span>
-            <input
-              maxLength={3}
+            <select
               value={currency}
-              onChange={(e) => setField("currency", e.target.value.toUpperCase())}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 uppercase outline-none focus:border-emerald-600"
-            />
+              onChange={(e) => setField("currency", e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 outline-none focus:border-emerald-600"
+            >
+              {!invoiceCurrencies.some((item) => item === currency) && <option value={currency}>{currency} · existing currency</option>}
+              {invoiceCurrencies.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
           </label>
         </div>
       </div>
