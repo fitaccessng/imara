@@ -221,13 +221,13 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
 
   return (
     <div className="referral-promo-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
-      <section className="referral-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="referral-promo-title">
-        <button className="referral-promo-close" type="button" aria-label="Close referral offer" onClick={dismiss}><X size={19} /></button>
+      <section className={`referral-promo-dialog${showAmbassadorCampaign ? " is-ambassador" : ""}`} role="dialog" aria-modal="true" aria-labelledby="referral-promo-title">
+        <button className="referral-promo-close" type="button" aria-label="Close programme invitation" onClick={dismiss}><X size={19} /></button>
         {applicationOpen ? (
           <>
             <div className="referral-promo-art ambassador-promo-icon" aria-hidden="true"><span><BriefcaseBusiness size={24} /></span></div>
-            <span className="referral-kicker">JOIN THE IMARA CREATOR NETWORK</span>
-            <h2 id="referral-promo-title">Apply to become a brand ambassador.</h2>
+            <span className="referral-kicker">IMARA AFFILIATE PROGRAMME</span>
+            <h2 id="referral-promo-title">Apply to join the partner network.</h2>
             <p className="referral-promo-message">Tell us a little about your audience or how you plan to introduce IMARA. Our team reviews every application before issuing a referral link.</p>
             <form className="ambassador-application-form" onSubmit={(event) => {
               event.preventDefault();
@@ -247,7 +247,43 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
                 <Send size={15} />{apply.isPending ? "Submitting…" : "Submit application"}
               </button>
             </form>
-            <button className="ambassador-application-back" type="button" onClick={() => setApplicationOpen(false)}>Back to referral offers</button>
+            <button className="ambassador-application-back" type="button" onClick={() => setApplicationOpen(false)}>Back to invitation</button>
+          </>
+        ) : showAmbassadorCampaign ? (
+          <>
+            <div className="referral-promo-art ambassador-promo-icon" aria-hidden="true"><span><BriefcaseBusiness size={24} /></span><i /><i /><i /></div>
+            <span className="referral-kicker">IMARA AFFILIATE PROGRAMME</span>
+            <h2 id="referral-promo-title">Grow with us. Earn for every introduction.</h2>
+            <p className="referral-promo-message">Share IMARA with your community. Approved partners receive a personal referral link and earn configurable rewards for qualified signups and activations.</p>
+            <div className="ambassador-promo-points">
+              <span><i>01</i><span>Your own trackable referral link</span></span>
+              <span><i>02</i><span>Rewards for eligible registrations and first uploads</span></span>
+              <span><i>03</i><span>Applications reviewed by the IMARA team</span></span>
+            </div>
+            {ambassadorStatus.isError ? (
+              <p className="ambassador-application-error" role="alert">Your application status could not be checked. Try again later.</p>
+            ) : applicationPending ? (
+              <p className="ambassador-application-status is-pending"><Clock3 size={15} /> Your application is under review.</p>
+            ) : ambassadorApplication?.status === "APPROVED" ? (
+              <p className={`ambassador-application-status${ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? " is-rejected" : ""}`}>
+                {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? <Clock3 size={15} /> : <BadgeCheck size={15} />}
+                {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? "Your affiliate profile is currently paused." : "You’re an approved partner. Your referral link is in Profile settings."}
+              </p>
+            ) : (
+              <>
+                {applicationRejected && <p className="ambassador-application-status is-rejected">Your last application wasn’t approved. You can apply again.</p>}
+                <button className="ambassador-apply-button ambassador-promo-apply" type="button" onClick={() => setApplicationOpen(true)}>
+                  {applicationRejected ? "Apply again" : "Apply to become a partner"} <Send size={15} />
+                </button>
+              </>
+            )}
+            {showReferralCampaign && referralLink && (
+              <div className="referral-promo-secondary">
+                <strong>Not ready to apply?</strong>
+                <span>Invite friends and earn extra storage with your personal link.</span>
+                <CopyReferralLink link={referralLink} compact />
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -264,32 +300,6 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
                 {referralLink && <CopyReferralLink link={referralLink} />}
                 <div className="referral-promo-reward"><Gift size={15} /><span><strong>1 GB extra storage</strong> for every 5 friends who verify</span></div>
               </>
-            )}
-            {showAmbassadorCampaign && (
-              <div className="ambassador-invite-card">
-                <div className="ambassador-invite-icon"><BriefcaseBusiness size={18} /></div>
-                <div className="ambassador-invite-copy">
-                  <strong>Become a brand ambassador</strong>
-                  <p>Share IMARA with your community. Approved ambassadors receive a personal link and earn configurable rewards for qualified signups and activations.</p>
-                </div>
-                {ambassadorStatus.isError ? (
-                  <p className="ambassador-application-error" role="alert">Your application status could not be checked. Try again later.</p>
-                ) : applicationPending ? (
-                  <p className="ambassador-application-status is-pending"><Clock3 size={15} /> Your application is under review.</p>
-                ) : ambassadorApplication?.status === "APPROVED" ? (
-                  <p className={`ambassador-application-status${ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? " is-rejected" : ""}`}>
-                    {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? <Clock3 size={15} /> : <BadgeCheck size={15} />}
-                    {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? "Your ambassador profile is currently paused." : "You’re an approved ambassador. Your link is in Profile settings."}
-                  </p>
-                ) : (
-                  <>
-                    {applicationRejected && <p className="ambassador-application-status is-rejected">Your last application wasn’t approved. You can apply again.</p>}
-                    <button className="ambassador-apply-button" type="button" onClick={() => setApplicationOpen(true)}>
-                      {applicationRejected ? "Apply again" : "Apply to join"} <Send size={14} />
-                    </button>
-                  </>
-                )}
-              </div>
             )}
           </>
         )}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck,
   Banknote,
+  BriefcaseBusiness,
   Check,
   ChevronDown,
   CircleAlert,
@@ -347,7 +348,7 @@ export function AmbassadorProgramPage() {
         </div>
         <div className={`ambassador-live-state ${programValues.active ? "is-live" : ""}`}>
           <span />
-          {programValues.active ? "Programme live" : "Programme paused"}
+          {programValues.active ? "Signup pop-up live" : "Signup pop-up hidden"}
         </div>
       </section>
 
@@ -363,16 +364,17 @@ export function AmbassadorProgramPage() {
 
       <form className="admin-panel ambassador-config" onSubmit={submitProgram}>
         <div className="admin-panel-heading">
-          <div><span className="admin-eyebrow">PROGRAMME SETTINGS</span><h2>Commission rules</h2></div>
+          <div><span className="admin-eyebrow">AFFILIATE SIGNUP</span><h2>Publish the application pop-up</h2></div>
           <label className="ambassador-switch">
             <input
               type="checkbox"
               checked={programValues.active}
               onChange={(event) => setProgramValues((current) => ({ ...current, active: event.target.checked }))}
             />
-            <span>{programValues.active ? "Accepting referrals" : "Paused"}</span>
+            <span>{programValues.active ? "Published" : "Taken down"}</span>
           </label>
         </div>
+        <p className="ambassador-config-intro">Control whether signed-in members see the affiliate signup invitation. Save your changes to publish it or take it down.</p>
         <div className="ambassador-config-grid">
           <label className="referral-admin-field">
             <span>Registration reward (₦)</span>
@@ -413,12 +415,37 @@ export function AmbassadorProgramPage() {
           </label>
         </div>
         <div className="ambassador-config-footer">
-          <span>New referral rewards use a rate snapshot. Existing referrals keep their original rates.</span>
+          <span>Taking the invitation down also pauses new affiliate referral attribution. Existing rewards are preserved.</span>
           <button className="admin-button admin-button-primary" type="submit" disabled={programMutation.isPending}>
-            <Save size={14} />{programMutation.isPending ? "Saving…" : "Save rules"}
+            <Save size={14} />{programMutation.isPending ? "Saving…" : programValues.active ? "Save & publish" : "Save & take down"}
           </button>
         </div>
       </form>
+
+      <section className="admin-panel ambassador-promo-preview">
+        <div className="admin-panel-heading">
+          <div><span className="admin-eyebrow">MEMBER POP-UP PREVIEW</span><h2>Affiliate signup invitation</h2></div>
+          <span className={`ambassador-live-state ${programValues.active ? "is-live" : ""}`}>
+            <span />{programValues.active ? "Visible to members" : "Not published"}
+          </span>
+        </div>
+        <div className="ambassador-preview-stage">
+          <article className="ambassador-preview-card">
+            <span className="ambassador-preview-close" aria-hidden="true"><X size={14} /></span>
+            <span className="ambassador-preview-mark"><BriefcaseBusiness size={19} /></span>
+            <span className="admin-eyebrow">IMARA AFFILIATE PROGRAMME</span>
+            <h3>Grow with us. Earn for every introduction.</h3>
+            <p>Share IMARA with your community. Approved partners receive a personal referral link and earn configurable rewards for qualified signups and activations.</p>
+            <div className="ambassador-preview-perks">
+              <span><i>01</i>Your own trackable referral link</span>
+              <span><i>02</i>Rewards for eligible registrations and first uploads</span>
+              <span><i>03</i>Applications reviewed by the IMARA team</span>
+            </div>
+            <span className="ambassador-preview-cta">Apply to become a partner <ExternalLink size={13} /></span>
+          </article>
+        </div>
+        <p className="ambassador-preview-note">Preview only. The invitation appears to eligible signed-in members while the programme is published.</p>
+      </section>
 
       <section className="admin-panel ambassador-applications">
         <div className="admin-panel-heading">
