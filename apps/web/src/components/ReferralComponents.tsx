@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, Gift, Users, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BadgeCheck, BriefcaseBusiness, Check, Clock3, Copy, Gift, Send, Users, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../lib/api";
 
@@ -19,6 +19,31 @@ interface ReferralPromotion {
   message: string;
   instructions: string;
   updatedAt: string | null;
+}
+
+interface AmbassadorPromotion {
+  enabled: boolean;
+  updatedAt: string;
+}
+
+interface AmbassadorAccountStatus {
+  application: {
+    id: string;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    message: string | null;
+    reviewNote: string | null;
+    submittedAt: string;
+    reviewedAt: string | null;
+  } | null;
+  ambassador: {
+    id: string;
+    name: string;
+    referralCode: string;
+    status: "ACTIVE" | "SUSPENDED";
+    linkEnabled: boolean;
+    referralLink: string | null;
+  } | null;
+  personalReferralCode: string | null;
 }
 
 function useReferralSummary(enabled = true) {
@@ -115,16 +140,30 @@ export function ReferralSettingsCard() {
 }
 
 export function ReferralPromotionModal({ userId, suppressed = false }: { userId: string; suppressed?: boolean }) {
+  const queryClient = useQueryClient();
   const promotion = useQuery({
     queryKey: ["referral-promotion"],
     queryFn: () => apiRequest<ReferralPromotion>("/referrals/promotion"),
     staleTime: 60_000,
   });
+  const ambassadorPromotion = useQuery({
+    queryKey: ["ambassador-promotion"],
+    queryFn: () => apiRequest<AmbassadorPromotion>("/referrals/ambassador-promotion"),
+    staleTime: 60_000,
+  });
+  const ambassadorStatus = useQuery({
+    queryKey: ["ambassador-account"],
+    queryFn: () => apiRequest<AmbassadorAccountStatus>("/referrals/ambassador/me"),
+    enabled: ambassadorPromotion.data?.enabled === true,
+    staleTime: 60_000,
+  });
   const referral = useReferralSummary(promotion.data?.enabled === true);
-  const version = promotion.data?.updatedAt ?? "default";
+  const version = `${promotion.data?.updatedAt ?? "referral-default"}:${ambassadorPromotion.data?.updatedAt ?? "ambassador-default"}`;
   const dismissalKey = `imara-referral-promo-dismissed:${userId}:${version}`;
   const [dismissed, setDismissed] = useState(false);
   const [dismissalLoaded, setDismissalLoaded] = useState(false);
+  const [applicationOpen, setApplicationOpen] = useState(false);
+  const [applicationMessage, setApplicationMessage] = useState("");
   const dismiss = useCallback(() => {
     setDismissed(true);
     try {
@@ -135,41 +174,185 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
   }, [dismissalKey]);
 
   useEffect(() => {
-    if (!promotion.data || !userId) return;
+    if ((!promotion.isSuccess && !promotion.isError) || (!ambassadorPromotion.isSuccess && !ambassadorPromotion.isError) || !userId) return;
     try {
       setDismissed(window.localStorage.getItem(dismissalKey) === "true");
     } catch {
       setDismissed(false);
     }
     setDismissalLoaded(true);
-  }, [dismissalKey, promotion.data, userId]);
+  }, [ambassadorPromotion.isError, ambassadorPromotion.isSuccess, dismissalKey, promotion.isError, promotion.isSuccess, userId]);
 
   useEffect(() => {
-    if (!promotion.data?.enabled || dismissed || !dismissalLoaded || !referral.data?.referralLink) return;
+    if (dismissed || !dismissalLoaded) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [dismiss, dismissalLoaded, dismissed, promotion.data?.enabled, referral.data?.referralLink]);
+  }, [dismiss, dismissalLoaded, dismissed]);
 
-  if (suppressed || !promotion.data?.enabled || !dismissalLoaded || dismissed || !referral.data?.referralLink) return null;
+  const referralLink = promotion.data?.enabled ? referral.data?.referralLink : null;
+  const showReferralCampaign = Boolean(promotion.data?.enabled && referralLink);
+  const showAmbassadorCampaign = Boolean(ambassadorPromotion.data?.enabled);
+  const ambassadorApplication = ambassadorStatus.data?.application;
+  const ambassadorStatusReady = !showAmbassadorCampaign || ambassadorStatus.isSuccess || ambassadorStatus.isError;
+  const applicationPending = ambassadorApplication?.status === "PENDING";
+  const applicationRejected = ambassadorApplication?.status === "REJECTED";
+  const apply = useMutation({
+    mutationFn: () => apiRequest("/referrals/ambassador/apply", {
+      method: "POST",
+      body: JSON.stringify({ message: applicationMessage.trim() || undefined }),
+    }),
+    onSuccess: async () => {
+      setApplicationOpen(false);
+      setApplicationMessage("");
+      await queryClient.invalidateQueries({ queryKey: ["ambassador-account"] });
+    },
+  });
+
+  if (
+    suppressed
+    || !dismissalLoaded
+    || dismissed
+    || !ambassadorStatusReady
+    || (!showReferralCampaign && !showAmbassadorCampaign)
+  ) return null;
 
   return (
     <div className="referral-promo-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
       <section className="referral-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="referral-promo-title">
         <button className="referral-promo-close" type="button" aria-label="Close referral offer" onClick={dismiss}><X size={19} /></button>
-        <div className="referral-promo-art" aria-hidden="true"><span><Gift size={25} /></span><i /><i /><i /></div>
-        <span className="referral-kicker">A LITTLE MORE ROOM TO GROW</span>
-        <h2 id="referral-promo-title">{promotion.data.title}</h2>
-        <p className="referral-promo-message">{promotion.data.message}</p>
-        <div className="referral-promo-steps">
-          <span className="referral-step-number">01</span>
-          <p>{promotion.data.instructions}</p>
-        </div>
-        <CopyReferralLink link={referral.data.referralLink} />
-        <div className="referral-promo-reward"><Gift size={15} /><span><strong>1 GB extra storage</strong> for every 5 friends who verify</span></div>
+        {applicationOpen ? (
+          <>
+            <div className="referral-promo-art ambassador-promo-icon" aria-hidden="true"><span><BriefcaseBusiness size={24} /></span></div>
+            <span className="referral-kicker">JOIN THE IMARA CREATOR NETWORK</span>
+            <h2 id="referral-promo-title">Apply to become a brand ambassador.</h2>
+            <p className="referral-promo-message">Tell us a little about your audience or how you plan to introduce IMARA. Our team reviews every application before issuing a referral link.</p>
+            <form className="ambassador-application-form" onSubmit={(event) => {
+              event.preventDefault();
+              apply.mutate();
+            }}>
+              <label htmlFor="ambassador-application-message">A note for our team <span>Optional</span></label>
+              <textarea
+                id="ambassador-application-message"
+                maxLength={1000}
+                rows={4}
+                placeholder="Where do you plan to share IMARA?"
+                value={applicationMessage}
+                onChange={(event) => setApplicationMessage(event.target.value)}
+              />
+              {apply.isError && <p className="ambassador-application-error" role="alert">{apply.error instanceof Error ? apply.error.message : "Your application could not be submitted."}</p>}
+              <button className="ambassador-application-submit" type="submit" disabled={apply.isPending}>
+                <Send size={15} />{apply.isPending ? "Submitting…" : "Submit application"}
+              </button>
+            </form>
+            <button className="ambassador-application-back" type="button" onClick={() => setApplicationOpen(false)}>Back to referral offers</button>
+          </>
+        ) : (
+          <>
+            <div className="referral-promo-art" aria-hidden="true"><span>{showReferralCampaign ? <Gift size={25} /> : <BriefcaseBusiness size={24} />}</span><i /><i /><i /></div>
+            <span className="referral-kicker">{showReferralCampaign ? "A LITTLE MORE ROOM TO GROW" : "PARTNER WITH IMARA"}</span>
+            <h2 id="referral-promo-title">{showReferralCampaign ? promotion.data?.title : "Grow with IMARA as a brand ambassador."}</h2>
+            {showReferralCampaign && (
+              <>
+                <p className="referral-promo-message">{promotion.data?.message}</p>
+                <div className="referral-promo-steps">
+                  <span className="referral-step-number">01</span>
+                  <p>{promotion.data?.instructions}</p>
+                </div>
+                {referralLink && <CopyReferralLink link={referralLink} />}
+                <div className="referral-promo-reward"><Gift size={15} /><span><strong>1 GB extra storage</strong> for every 5 friends who verify</span></div>
+              </>
+            )}
+            {showAmbassadorCampaign && (
+              <div className="ambassador-invite-card">
+                <div className="ambassador-invite-icon"><BriefcaseBusiness size={18} /></div>
+                <div className="ambassador-invite-copy">
+                  <strong>Become a brand ambassador</strong>
+                  <p>Share IMARA with your community. Approved ambassadors receive a personal link and earn configurable rewards for qualified signups and activations.</p>
+                </div>
+                {ambassadorStatus.isError ? (
+                  <p className="ambassador-application-error" role="alert">Your application status could not be checked. Try again later.</p>
+                ) : applicationPending ? (
+                  <p className="ambassador-application-status is-pending"><Clock3 size={15} /> Your application is under review.</p>
+                ) : ambassadorApplication?.status === "APPROVED" ? (
+                  <p className={`ambassador-application-status${ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? " is-rejected" : ""}`}>
+                    {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? <Clock3 size={15} /> : <BadgeCheck size={15} />}
+                    {ambassadorStatus.data?.ambassador?.status === "SUSPENDED" ? "Your ambassador profile is currently paused." : "You’re an approved ambassador. Your link is in Profile settings."}
+                  </p>
+                ) : (
+                  <>
+                    {applicationRejected && <p className="ambassador-application-status is-rejected">Your last application wasn’t approved. You can apply again.</p>}
+                    <button className="ambassador-apply-button" type="button" onClick={() => setApplicationOpen(true)}>
+                      {applicationRejected ? "Apply again" : "Apply to join"} <Send size={14} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </section>
     </div>
+  );
+}
+
+export function AmbassadorAccountCard() {
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: ["ambassador-account"],
+    queryFn: () => apiRequest<AmbassadorAccountStatus>("/referrals/ambassador/me"),
+    staleTime: 60_000,
+  });
+
+  if (status.isPending) return null;
+  if (status.isError) {
+    return (
+      <section className="ambassador-account-card referral-settings-error" role="alert">
+        <BriefcaseBusiness size={20} />
+        <div><strong>Ambassador details couldn’t load</strong><p>{status.error instanceof Error ? status.error.message : "Please try again."}</p></div>
+        <button type="button" onClick={() => void status.refetch()}>Try again</button>
+      </section>
+    );
+  }
+  if (!status.data?.application && !status.data?.ambassador) return null;
+  const application = status.data.application;
+  const ambassador = status.data.ambassador;
+  const resubmit = useMutation({
+    mutationFn: () => apiRequest("/referrals/ambassador/apply", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ambassador-account"] }),
+  });
+
+  return (
+    <section className="ambassador-account-card">
+      <div className="ambassador-account-heading">
+        <span><BriefcaseBusiness size={19} /></span>
+        <div><small>BRAND AMBASSADOR</small><h2>{ambassador ? "Your ambassador profile" : "Your application"}</h2></div>
+      </div>
+      {ambassador ? (
+        ambassador.status === "SUSPENDED" ? (
+          <p>Your ambassador profile is paused. Contact the IMARA team if you have questions.</p>
+        ) : ambassador.referralLink ? (
+          <>
+            <p>Your ambassador profile is active. Share this link with your community to introduce them to IMARA.</p>
+            <CopyReferralLink link={ambassador.referralLink} />
+          </>
+        ) : <p>Your ambassador referral link is currently disabled. Contact the IMARA team for details.</p>
+      ) : application?.status === "PENDING" ? (
+        <p className="ambassador-account-status"><Clock3 size={15} /> Your application is being reviewed. We’ll update your profile when a decision is made.</p>
+      ) : application?.status === "REJECTED" ? (
+        <div>
+          <p className="ambassador-account-status is-rejected">Your application wasn’t approved.{application.reviewNote ? ` ${application.reviewNote}` : ""} You may submit a new application.</p>
+          <button className="ambassador-apply-button ambassador-resubmit-button" type="button" disabled={resubmit.isPending} onClick={() => resubmit.mutate()}>
+            {resubmit.isPending ? "Submitting…" : "Apply again"} <Send size={14} />
+          </button>
+          {resubmit.isError && <p className="ambassador-application-error" role="alert">{resubmit.error instanceof Error ? resubmit.error.message : "Your application could not be submitted."}</p>}
+        </div>
+      ) : null}
+    </section>
   );
 }

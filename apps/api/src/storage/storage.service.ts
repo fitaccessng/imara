@@ -4,19 +4,21 @@ import { open, stat } from 'node:fs/promises';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
   PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { EventStatus, FileCategory, Prisma, StoredFileStatus } from '@prisma/client';
+import { EventStatus, FileCategory, Prisma, StoredFileStatus, VaultStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ObjectStorageService } from './object-storage.service';
 import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
 import { getPlanLimitMessage } from '../subscriptions/plan-entitlements';
 import { UpdateFileExpiryDto, UpdateFileOrganizationDto } from './storage.dto';
 import { assertPlanFileSize } from '../subscriptions/plan-entitlements';
+import { creditAmbassadorActivation } from '../referrals/ambassador-referrals.service';
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
 const HARD_MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
@@ -28,6 +30,13 @@ export interface UploadInput {
   originalname: string;
   mimetype: string;
   size: number;
+}
+
+export interface EncryptedUploadMetadata {
+  encryptedMetadata: string;
+  encryptionNonce: string;
+  encryptedFileKeyEnvelope: string;
+  keyVersion: number;
 }
 
 export function isUploadInput(file: UploadInput | undefined | null): file is UploadInput {
@@ -151,6 +160,15 @@ export class StorageService {
     return safe || 'upload';
   }
 
+  private renameName(input: string): string {
+    const leaf = input.replace(/\\/g, '/').split('/').pop() ?? '';
+    const safe = Array.from(leaf.replace(/[\u0000-\u001f\u007f]/g, '').trim()).slice(0, 255).join('');
+    if (!safe || safe === '.' || safe === '..') {
+      throw new BadRequestException('File name must be a non-empty file name');
+    }
+    return safe;
+  }
+
   private categorizeFile(name: string, mimeType: string): FileCategory {
     const text = `${name} ${mimeType}`.toLowerCase();
     if (/\b(invoice|receipt|budget|payroll|tax|financial|bank|expense|payment)\b/.test(text)) return FileCategory.FINANCE;
@@ -241,6 +259,45 @@ export class StorageService {
       },
       select: { id: true, category: true, tags: true },
     });
+  }
+
+  async renameFile(userId: string, fileId: string, name: string) {
+    const normalizedName = this.renameName(name);
+    const activePersonalFile = {
+      id: fileId,
+      userId,
+      workspaceId: null,
+      eventId: null,
+      status: StoredFileStatus.READY,
+      deletedAt: null,
+    };
+    const file = await this.prisma.storedFile.findFirst({
+      where: activePersonalFile,
+      select: { id: true, folderId: true },
+    });
+    if (!file) throw new NotFoundException('File not found');
+
+    const conflict = await this.prisma.storedFile.findFirst({
+      where: {
+        userId,
+        workspaceId: null,
+        eventId: null,
+        folderId: file.folderId,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+        originalName: normalizedName,
+        id: { not: fileId },
+      },
+      select: { id: true },
+    });
+    if (conflict) throw new ConflictException('A file with that name already exists here');
+
+    const updated = await this.prisma.storedFile.updateMany({
+      where: activePersonalFile,
+      data: { originalName: normalizedName },
+    });
+    if (!updated.count) throw new NotFoundException('File not found');
+    return { id: fileId, name: normalizedName };
   }
 
   async updateExpiry(userId: string, fileId: string, expiresAt: UpdateFileExpiryDto['expiresAt']) {
@@ -642,11 +699,23 @@ export class StorageService {
     fileRequestId?: string,
     directoryPath: string[] = [],
     initialContentDraft = false,
+    encryptedMetadata?: EncryptedUploadMetadata,
   ) {
     await this.cleanExpiredReservations(userId);
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         return await this.prisma.$transaction(async (tx) => {
+          const vault = await tx.vaultAccount.findUnique({
+            where: { userId },
+            select: { status: true },
+          });
+          if (encryptedMetadata) {
+            if (vault?.status !== VaultStatus.COMPLETE) {
+              throw new ForbiddenException('Encrypted file uploads require a completed vault.');
+            }
+          } else if (vault && vault.status !== VaultStatus.DISABLED) {
+            throw new ForbiddenException('Legacy personal uploads are disabled while the encrypted vault is active.');
+          }
           if (folderId) {
             const folder = await tx.folder.findFirst({ where: { id: folderId, userId, workspaceId: null }, select: { id: true } });
             if (!folder) throw new NotFoundException('Folder not found');
@@ -735,6 +804,7 @@ export class StorageService {
     fileRequestId?: string,
     relativePath?: string,
     initialContentDraft = false,
+    encryptedMetadata?: EncryptedUploadMetadata,
   ) {
     if (!isUploadInput(file)) throw new BadRequestException('The uploaded file size is invalid');
     if (!Number.isSafeInteger(file.size)) {
@@ -758,16 +828,57 @@ export class StorageService {
       fileRequestId,
       directoryPath,
       initialContentDraft,
+      encryptedMetadata,
     );
-    const name = this.safeName(file.originalname);
-    const mimeType = (file.mimetype || 'application/octet-stream').slice(0, 255);
-    const category = this.categorizeFile(name, mimeType);
+    const name = encryptedMetadata ? 'encrypted file' : this.safeName(file.originalname);
+    const mimeType = encryptedMetadata ? 'application/octet-stream' : (file.mimetype || 'application/octet-stream').slice(0, 255);
+    const category = encryptedMetadata ? FileCategory.OTHER : this.categorizeFile(name, mimeType);
     try {
-      const contentHash = await this.objects.putAndHash(reserved.objectKey, file.buffer ?? file, mimeType);
+      // Avoid retaining a digest for encrypted content: the vault contract stores
+      // ciphertext, but does not claim that the bytes are valid ciphertext.
+      const contentHash = encryptedMetadata
+        ? (await this.objects.put(reserved.objectKey, file.buffer ?? file, mimeType), null)
+        : await this.objects.putAndHash(reserved.objectKey, file.buffer ?? file, mimeType);
       return await this.prisma.$transaction(async (tx) => {
+        const vault = await tx.vaultAccount.findUnique({
+          where: { userId },
+          select: { status: true },
+        });
+        if (encryptedMetadata) {
+          if (vault?.status !== VaultStatus.COMPLETE) {
+            throw new ForbiddenException('Encrypted file upload state changed before finalization.');
+          }
+        } else if (vault && vault.status !== VaultStatus.DISABLED) {
+          throw new ForbiddenException('Legacy personal upload state changed before finalization.');
+        } else if (vault) {
+          // Serialize an in-flight legacy upload against the migration-state
+          // transition: whichever transaction wins the account-row lock defines
+          // whether this upload is an old plaintext file or must be rejected.
+          const locked = await tx.vaultAccount.updateMany({
+            where: { userId, status: VaultStatus.DISABLED },
+            data: { updatedAt: new Date() },
+          });
+          if (!locked.count) throw new ForbiddenException('Vault migration started before upload finalization.');
+        }
         const finalized = await tx.storedFile.updateMany({
           where: { id: reserved.id, userId, workspaceId: null, status: StoredFileStatus.UPLOADING, createdAt: { gte: new Date(Date.now() - RESERVATION_TTL_MS) } },
-          data: { originalName: name, mimeType, contentHash, category, status: StoredFileStatus.READY, quotaReserved: false },
+          data: {
+            originalName: name,
+            mimeType,
+            contentHash,
+            category,
+            status: StoredFileStatus.READY,
+            quotaReserved: false,
+            ...(encryptedMetadata ? {
+              encrypted: true,
+              encryptedMetadata: encryptedMetadata.encryptedMetadata,
+              encryptionNonce: encryptedMetadata.encryptionNonce,
+              encryptedFileKeyEnvelope: encryptedMetadata.encryptedFileKeyEnvelope,
+              vaultMetadataVersion: encryptedMetadata.keyVersion,
+              ocrText: null,
+              tags: [],
+            } : {}),
+          },
         });
         if (!finalized.count) throw new ConflictException('Upload reservation expired; please retry');
         const updated = await tx.subscription.updateMany({
@@ -790,6 +901,7 @@ export class StorageService {
             initialContentDraft: true,
           },
         });
+        await creditAmbassadorActivation(tx, userId);
         return { ...result, name: result.originalName, sizeBytes: result.sizeBytes.toString() };
       });
     } catch (error) {

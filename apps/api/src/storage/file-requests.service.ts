@@ -1,13 +1,17 @@
 import {
+  ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Plan } from '@prisma/client';
+import { Plan, Prisma } from '@prisma/client';
 import { createOpaqueToken, hashToken } from '../auth/token';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
 import { getPlanMaxUploadBytes } from '../subscriptions/plan-entitlements';
-import { StorageService, UploadInput } from './storage.service';
+import { EncryptedUploadMetadata, StorageService, UploadInput } from './storage.service';
+import { VaultStatus } from '@prisma/client';
+import { CreateEncryptedFileRequestDto, EncryptedFileRequestUploadDto } from './file-requests.dto';
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -20,8 +24,19 @@ export class FileRequestsService {
   ) {}
 
   async create(userId: string, input: { title: string; message?: string; destinationFolderId?: string }) {
+    const vault = await this.prisma.vaultAccount.findUnique({ where: { userId }, select: { status: true } });
+    if (vault && vault.status !== VaultStatus.DISABLED) {
+      throw new ForbiddenException('Plaintext file requests are disabled while the encrypted vault is active.');
+    }
     const token = createOpaqueToken();
     const request = await this.prisma.$transaction(async (tx) => {
+      const currentVault = await tx.vaultAccount.findUnique({
+        where: { userId },
+        select: { status: true },
+      });
+      if (currentVault && currentVault.status !== VaultStatus.DISABLED) {
+        throw new ForbiddenException('Plaintext file requests are disabled while the encrypted vault is active.');
+      }
       if (input.destinationFolderId) {
         const folder = await tx.folder.findFirst({
           where: { id: input.destinationFolderId, userId, workspaceId: null },
@@ -46,13 +61,53 @@ export class FileRequestsService {
           createdAt: true,
         },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return {
       id: request.id,
       title: request.title,
       message: request.message,
       destinationFolderId: request.folderId,
       destinationFolderName: request.folder?.name ?? null,
+      createdAt: request.createdAt,
+      token,
+      linkPath: `/request/${token}`,
+    };
+  }
+
+  async createEncrypted(userId: string, input: CreateEncryptedFileRequestDto) {
+    const vault = await this.prisma.vaultAccount.findUnique({
+      where: { userId },
+      select: { status: true, publicKey: true },
+    });
+    if (vault?.status !== VaultStatus.COMPLETE || !vault.publicKey) {
+      throw new ConflictException('Encrypted file requests require a completed vault with a registered public key.');
+    }
+    const token = createOpaqueToken();
+    const request = await this.prisma.$transaction(async (tx) => {
+      if (input.destinationFolderId) {
+        const folder = await tx.folder.findFirst({
+          where: { id: input.destinationFolderId, userId, workspaceId: null },
+          select: { id: true },
+        });
+        if (!folder) throw new NotFoundException('Folder not found');
+      }
+      return tx.fileRequest.create({
+        data: {
+          creatorUserId: userId,
+          folderId: input.destinationFolderId ?? null,
+          tokenHash: hashToken(token),
+          title: 'Encrypted file request',
+          encryptedTitle: input.encryptedTitle,
+          encryptedMessage: input.encryptedMessage ?? null,
+          encryptedFolderName: input.encryptedFolderName ?? null,
+          encryptedUploadPublicKey: vault.publicKey,
+        },
+        select: { id: true, createdAt: true },
+      });
+    });
+    return {
+      id: request.id,
+      encrypted: true,
       createdAt: request.createdAt,
       token,
       linkPath: `/request/${token}`,
@@ -71,6 +126,10 @@ export class FileRequestsService {
         folder: { select: { name: true } },
         createdAt: true,
         revokedAt: true,
+        encryptedTitle: true,
+        encryptedMessage: true,
+        encryptedFolderName: true,
+        creator: { select: { vaultAccount: { select: { status: true } } } },
         _count: {
           select: {
             uploads: {
@@ -80,14 +139,25 @@ export class FileRequestsService {
         },
       },
     });
-    return requests.map(({ folderId, folder, revokedAt, _count, ...request }) => ({
-      ...request,
-      destinationFolderId: folderId,
-      destinationFolderName: folder?.name ?? null,
-      uploadCount: _count.uploads,
-      revokedAt,
-      active: revokedAt === null,
-    }));
+    return requests.map(({ folderId, folder, revokedAt, _count, creator, encryptedTitle, encryptedMessage, encryptedFolderName, ...request }) => {
+      const encrypted = creator.vaultAccount?.status === VaultStatus.COMPLETE;
+      return {
+        ...request,
+        title: encrypted ? undefined : request.title,
+        message: encrypted ? undefined : request.message,
+        encrypted,
+        ...(encrypted ? {
+          encryptedTitle,
+          encryptedMessage,
+          encryptedFolderName,
+        } : {}),
+        destinationFolderId: folderId,
+        destinationFolderName: encrypted ? null : folder?.name ?? null,
+        uploadCount: _count.uploads,
+        revokedAt,
+        active: revokedAt === null,
+      };
+    });
   }
 
   async revoke(userId: string, id: string): Promise<void> {
@@ -114,9 +184,12 @@ export class FileRequestsService {
       select: {
         id: true,
         title: true,
+        encryptedTitle: true,
+        encryptedUploadPublicKey: true,
         folderId: true,
         creatorUserId: true,
         createdAt: true,
+        creator: { select: { vaultAccount: { select: { status: true, publicKey: true, keyVersion: true } } } },
       },
     });
     if (!request) throw new NotFoundException('File request not found');
@@ -130,12 +203,17 @@ export class FileRequestsService {
       select: {
         title: true,
         message: true,
+        encryptedTitle: true,
+        encryptedMessage: true,
+        encryptedFolderName: true,
+        encryptedUploadPublicKey: true,
         revokedAt: true,
         folder: { select: { name: true } },
         creator: {
           select: {
             name: true,
             accountStatus: true,
+            vaultAccount: { select: { status: true, publicKey: true, keyVersion: true } },
             subscription: {
               select: { id: true, userId: true, plan: true, currentPeriodEnd: true },
             },
@@ -147,6 +225,19 @@ export class FileRequestsService {
     const plan = request.creator.subscription
       ? await this.plans.currentPlan(request.creator.subscription)
       : Plan.FREE;
+    if (request.creator.vaultAccount?.status === VaultStatus.COMPLETE) {
+      return {
+        encrypted: true,
+        encryptedTitle: request.encryptedTitle,
+        encryptedMessage: request.encryptedMessage,
+        encryptedFolderName: request.encryptedFolderName,
+        uploadPublicKey: request.encryptedUploadPublicKey ?? request.creator.vaultAccount.publicKey,
+        keyVersion: request.creator.vaultAccount.keyVersion,
+        maxUploadBytes: getPlanMaxUploadBytes(plan).toString(),
+        active: request.revokedAt === null && request.creator.accountStatus === 'ACTIVE',
+        encryptedUploadsEnabled: Boolean(request.encryptedUploadPublicKey && request.encryptedTitle),
+      };
+    }
     return {
       title: request.title,
       message: request.message,
@@ -159,6 +250,10 @@ export class FileRequestsService {
 
   async upload(token: string, file: UploadInput, relativePath?: string) {
     const request = await this.activeRequest(token);
+    if (request.creator.vaultAccount
+      && request.creator.vaultAccount.status !== VaultStatus.DISABLED) {
+      throw new ForbiddenException('Plaintext uploads are disabled while the encrypted vault is active.');
+    }
     // StorageService owns all per-file, subscription entitlement, and quota checks.
     return this.storage.upload(
       request.creatorUserId,
@@ -167,6 +262,34 @@ export class FileRequestsService {
       undefined,
       request.id,
       relativePath,
+    );
+  }
+
+  async uploadEncrypted(token: string, file: UploadInput, dto: EncryptedFileRequestUploadDto) {
+    const request = await this.activeRequest(token);
+    const vault = request.creator.vaultAccount;
+    if (vault?.status !== VaultStatus.COMPLETE || !vault.publicKey
+      || !request.encryptedTitle || request.encryptedUploadPublicKey !== vault.publicKey) {
+      throw new NotFoundException('Encrypted file request not found');
+    }
+    if (dto.keyVersion !== vault.keyVersion) {
+      throw new ConflictException('The encrypted upload key version is not current.');
+    }
+    const metadata: EncryptedUploadMetadata = {
+      encryptedMetadata: dto.encryptedMetadata,
+      encryptionNonce: dto.encryptionNonce,
+      encryptedFileKeyEnvelope: dto.encryptedFileKeyEnvelope,
+      keyVersion: dto.keyVersion,
+    };
+    return this.storage.upload(
+      request.creatorUserId,
+      file,
+      request.folderId ?? undefined,
+      undefined,
+      request.id,
+      undefined,
+      false,
+      metadata,
     );
   }
 }

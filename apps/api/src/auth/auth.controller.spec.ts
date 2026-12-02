@@ -51,6 +51,25 @@ describe('AuthController session cookie', () => {
     process.env = originalEnv;
   });
 
+  it('passes the source IP to account registration for referral risk checks', async () => {
+    const auth = {
+      register: jest.fn().mockResolvedValue({ emailVerified: false }),
+    } as unknown as AuthService;
+    const controller = new AuthController(auth);
+    const dto = {
+      email: 'person@example.com',
+      password: 'a sufficiently long password',
+      name: 'Person Example',
+    };
+
+    await controller.register(dto as never, { ip: '192.0.2.10' } as never);
+
+    expect(auth.register).toHaveBeenCalledWith({
+      ...dto,
+      registrationIp: '192.0.2.10',
+    });
+  });
+
   it('sets the cookie to the exact expiry persisted for the session', async () => {
     const expiresAt = new Date('2027-01-01T00:00:00.000Z');
     const auth = {
@@ -77,5 +96,34 @@ describe('AuthController session cookie', () => {
       expires: expiresAt,
     });
     expect(cookie.mock.calls[0][2]).not.toHaveProperty('maxAge');
+  });
+
+  it('uses the existing cookie contract and omits the opaque session token from the body', async () => {
+    const expiresAt = new Date('2027-01-01T00:00:00.000Z');
+    const auth = {
+      signInWithGoogle: jest.fn().mockResolvedValue({
+        token: 'opaque-session-token',
+        expiresAt,
+        user: { id: 'user-id', email: 'person@example.com' },
+        workspaceId: 'workspace-id',
+      }),
+    } as unknown as AuthService;
+    const cookie = jest.fn();
+    const response = { cookie } as unknown as Response;
+    const controller = new AuthController(auth);
+
+    await expect(controller.google({ idToken: 'google-id-token' } as never, {
+      get: () => 'Browser/1',
+    } as never, response)).resolves.toEqual({
+      user: { id: 'user-id', email: 'person@example.com' },
+      workspaceId: 'workspace-id',
+    });
+
+    expect(auth.signInWithGoogle).toHaveBeenCalledWith('google-id-token', 'Browser/1');
+    expect(cookie).toHaveBeenCalledWith('custom_session', 'opaque-session-token', expect.objectContaining({
+      httpOnly: true,
+      secure: true,
+      expires: expiresAt,
+    }));
   });
 });

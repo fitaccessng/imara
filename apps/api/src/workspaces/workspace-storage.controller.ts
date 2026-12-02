@@ -27,6 +27,14 @@ export class WorkspaceStorageController {
     return this.storage.list(workspaceId, req.auth.userId, folderId);
   }
 
+  @Get('recent-files')
+  recentFiles(
+    @Req() req: AuthenticatedRequest,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+  ) {
+    return this.storage.recentFiles(workspaceId, req.auth.userId);
+  }
+
   @Get('files/unindexed')
   listUnindexedFiles(
     @Req() req: AuthenticatedRequest,

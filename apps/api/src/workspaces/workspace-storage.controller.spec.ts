@@ -32,8 +32,9 @@ describe('WorkspaceStorageController full-text endpoints', () => {
   const listUnindexed = jest.fn();
   const setOcrText = jest.fn();
   const search = jest.fn();
+  const recentFiles = jest.fn();
   const controller = new WorkspaceStorageController(
-    { listUnindexed, setOcrText, search } as never,
+    { listUnindexed, setOcrText, search, recentFiles } as never,
     {} as never,
   );
   const request = { auth: { userId: 'member-a' } } as never;
@@ -53,5 +54,10 @@ describe('WorkspaceStorageController full-text endpoints', () => {
   it('forwards the workspace search query', () => {
     controller.searchFiles(request, 'workspace-a', { q: 'invoice' });
     expect(search).toHaveBeenCalledWith('workspace-a', 'member-a', 'invoice');
+  });
+
+  it('passes the authenticated identity to recent file listing', () => {
+    controller.recentFiles(request, 'workspace-a');
+    expect(recentFiles).toHaveBeenCalledWith('workspace-a', 'member-a');
   });
 });

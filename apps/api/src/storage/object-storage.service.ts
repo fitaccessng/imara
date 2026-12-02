@@ -3,11 +3,12 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from '@n
 import { createHash, type Hash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { createReadStream } from 'node:fs';
-import { access, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
 type StorageUpload = Buffer | { buffer?: Buffer; path?: string; size: number };
+type StorageWriteOptions = { allowEmpty?: boolean };
 
 @Injectable()
 export class ObjectStorageService {
@@ -154,17 +155,28 @@ export class ObjectStorageService {
     await this.write(key, body, contentType);
   }
 
-  async putAndHash(key: string, body: StorageUpload, contentType: string): Promise<string> {
+  async putAndHash(
+    key: string,
+    body: StorageUpload,
+    contentType: string,
+    options: StorageWriteOptions = {},
+  ): Promise<string> {
     const hash = createHash('sha256');
-    await this.write(key, body, contentType, hash);
+    await this.write(key, body, contentType, hash, options);
     return hash.digest('hex');
   }
 
-  private async write(key: string, body: StorageUpload, contentType: string, hash?: Hash): Promise<void> {
+  private async write(
+    key: string,
+    body: StorageUpload,
+    contentType: string,
+    hash?: Hash,
+    options: StorageWriteOptions = {},
+  ): Promise<void> {
     const buffer = Buffer.isBuffer(body) ? body : body.buffer;
     const sourcePath = Buffer.isBuffer(body) ? undefined : body.path;
     const size = Buffer.isBuffer(body) ? body.length : body.size;
-    if (!Number.isSafeInteger(size) || size < 1 || (!buffer && !sourcePath)) {
+    if (!Number.isSafeInteger(size) || size < (options.allowEmpty ? 0 : 1) || (!buffer && !sourcePath)) {
       throw new BadRequestException('The uploaded file is invalid.');
     }
     if (sourcePath) {
@@ -185,10 +197,12 @@ export class ObjectStorageService {
         },
         body: buffer
           ? new Uint8Array(buffer)
-          : Readable.toWeb(hash
-            ? Readable.from(this.readUpload(sourcePath!, size, hash))
-            : createReadStream(sourcePath!)) as ReadableStream,
-        ...(buffer ? {} : { duplex: 'half' }),
+          : size === 0
+            ? new Uint8Array()
+            : Readable.toWeb(hash
+              ? Readable.from(this.readUpload(sourcePath!, size, hash))
+              : createReadStream(sourcePath!)) as ReadableStream,
+        ...(!buffer && size > 0 ? { duplex: 'half' } : {}),
       } as RequestInit, 30 * 60 * 1000);
       if (!response.ok) throw new ServiceUnavailableException('HivePod file storage could not save the file.');
       return;
@@ -210,9 +224,11 @@ export class ObjectStorageService {
     await this.getClient().send(new PutObjectCommand({
       Bucket: this.bucket,
       Key: key,
-      Body: buffer ?? (hash
-        ? Readable.from(this.readUpload(sourcePath!, size, hash))
-        : createReadStream(sourcePath!)),
+      Body: buffer ?? (size === 0
+        ? Buffer.alloc(0)
+        : hash
+          ? Readable.from(this.readUpload(sourcePath!, size, hash))
+          : createReadStream(sourcePath!)),
       ContentLength: size,
       ContentType: contentType,
     }));
@@ -255,8 +271,9 @@ export class ObjectStorageService {
     if (directory) {
       await this.assertDirectoryAvailable(directory);
       const filePath = this.localPath(key);
-      const contents = await readFile(filePath);
-      return { body: Readable.from(contents), contentType: undefined };
+      const info = await stat(filePath);
+      if (!info.isFile()) throw new ServiceUnavailableException('The stored file could not be read.');
+      return { body: createReadStream(filePath), contentType: undefined };
     }
     const result = await this.getClient().send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     if (!result.Body) throw new ServiceUnavailableException('The stored file could not be read.');
@@ -266,6 +283,7 @@ export class ObjectStorageService {
   async delete(key: string): Promise<void> {
     if (this.driver() === 'hivepod') {
       const response = await this.requestHivePod(this.objectPath(key), { method: 'DELETE' });
+      if (response.status === 404) return;
       if (!response.ok) throw new ServiceUnavailableException('HivePod file storage could not delete the file.');
       return;
     }

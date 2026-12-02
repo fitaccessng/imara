@@ -699,6 +699,97 @@ input, select, textarea { max-width: 100%; }
   }
 }
 
+/* Ambassador referral operations */
+.ambassador-page { --ambassador-ink: #17364b; --ambassador-muted: #74847e; --ambassador-green: #25834e; display: grid; gap: 18px; }
+.ambassador-hero { position: relative; display: flex; min-height: 152px; align-items: flex-end; justify-content: space-between; gap: 22px; overflow: hidden; border: 1px solid #dfe9df; border-radius: 6px; background: radial-gradient(ellipse at 86% 20%, rgba(201,226,194,.58), transparent 35%), linear-gradient(113deg,#eef4e9 0%,#f7f7f1 52%,#fff 52%); padding: 25px 28px; }
+.ambassador-hero::after { position: absolute; top: -60px; right: 12%; width: 220px; height: 220px; border: 1px solid rgba(37,131,78,.11); border-radius: 50%; content: ""; box-shadow: 0 0 0 22px rgba(37,131,78,.035), 0 0 0 48px rgba(37,131,78,.025); pointer-events: none; }
+.ambassador-hero-copy { position: relative; z-index: 1; max-width: 620px; }
+.ambassador-hero-copy h2 { max-width: 540px; margin: 8px 0 7px; color: #203d38; font: 600 clamp(22px,3vw,31px)/1.08 var(--serif); letter-spacing: -.035em; }
+.ambassador-hero-copy p { max-width: 580px; margin: 0; color: #70837a; font-size: 10px; line-height: 1.7; }
+.ambassador-live-state { position: relative; z-index: 1; display: inline-flex; flex: none; align-items: center; gap: 7px; border: 1px solid #e1e9e3; border-radius: 99px; background: rgba(255,255,255,.82); padding: 8px 11px; color: #7a8981; font-size: 9px; font-weight: 750; white-space: nowrap; }
+.ambassador-live-state > span { width: 7px; height: 7px; border-radius: 50%; background: #aab7ae; }
+.ambassador-live-state.is-live { border-color: #cee3d2; color: #247449; }
+.ambassador-live-state.is-live > span { background: #28a456; box-shadow: 0 0 0 3px #28a45620; }
+.ambassador-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
+.ambassador-metric { position: relative; display: grid; min-height: 103px; align-content: space-between; gap: 7px; overflow: hidden; border: 1px solid #e5ebe5; border-radius: 5px; background: linear-gradient(145deg,#fff,#fbfcfa); padding: 12px 13px; }
+.ambassador-metric-icon { display: grid; width: 27px; height: 27px; place-items: center; border: 1px solid #deebe0; border-radius: 5px; background: #f2f8f2; color: #33824f; }
+.ambassador-metric-label { color: #7e8d85; font-size: 8px; font-weight: 700; letter-spacing: .035em; }
+.ambassador-metric > strong { color: #203c4a; font: 650 clamp(15px,1.8vw,20px)/1.1 var(--font-sans); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.ambassador-metric-mark { position: absolute; top: 17px; right: 14px; color: #d3ddd4; transform: rotate(-45deg); }
+.ambassador-metric.is-amber .ambassador-metric-icon { border-color: #f0e2c6; background: #fffaf0; color: #a17b39; }
+.ambassador-metric.is-amber > strong { color: #9c7430; }
+.ambassador-metric.is-blue .ambassador-metric-icon { border-color: #dce5eb; background: #f2f6f8; color: #486f86; }
+.ambassador-config { display: grid; gap: 14px; }
+.ambassador-config .admin-panel-heading { margin-bottom: 0; }
+.ambassador-config-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
+.ambassador-link-template { grid-column: 1/-1; }
+.ambassador-switch { display: inline-flex; align-items: center; gap: 8px; color: #71847b; font-size: 9px; font-weight: 700; cursor: pointer; }
+.ambassador-switch input { width: 15px; height: 15px; margin: 0; accent-color: #24844e; }
+.ambassador-config-footer { display: flex; align-items: center; justify-content: space-between; gap: 15px; border-top: 1px solid #edf0ec; padding-top: 12px; }
+.ambassador-config-footer > span { color: #8a9690; font-size: 8px; line-height: 1.5; }
+.ambassador-directory { display: grid; gap: 12px; }
+.ambassador-directory .admin-panel-heading { margin-bottom: 0; }
+.ambassador-directory-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ambassador-directory-tools label { display: block; width: min(390px,100%); }
+.ambassador-directory-tools input { width: 100%; min-height: 36px; border: 1px solid #e2e9e3; border-radius: 5px; outline: 0; background: #fff; padding: 0 10px; color: #344e5d; font: inherit; font-size: 9px; }
+.ambassador-directory-tools input:focus { border-color: #81c58f; box-shadow: 0 0 0 3px #20ad4314; }
+.ambassador-directory-tools > span { color: #87958a; font-size: 9px; }
+.ambassador-table { min-width: 870px; }
+.ambassador-table td:nth-child(2) code { border: 1px solid #e5ebe5; border-radius: 4px; background: #f6f9f5; padding: 4px 6px; color: #3b6d4a; font: 700 9px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ambassador-table-link { display: block; max-width: 230px; overflow-wrap: anywhere; }
+.ambassador-table-link a { color: #7d8b82; font-size: 8px; line-height: 1.4; text-decoration: none; }
+.ambassador-table-link a:hover { color: #267748; text-decoration: underline; }
+.ambassador-status { display: inline-flex; width: max-content; align-items: center; border: 1px solid #e5ebe5; border-radius: 99px; background: #f7f8f6; padding: 5px 8px; color: #7f8c84; font-size: 8px; font-weight: 750; white-space: nowrap; }
+.ambassador-status.is-active, .ambassador-status.is-approved, .ambassador-status.is-paid { border-color: #d5e8d8; background: #f1f8f1; color: #277849; }
+.ambassador-status.is-pending { border-color: #f0e3c9; background: #fffaf1; color: #9d7c40; }
+.ambassador-status.is-suspended, .ambassador-status.is-rejected { border-color: #eddbd7; background: #fff7f5; color: #a25b4f; }
+.ambassador-row-actions { display: flex; min-width: 210px; flex-wrap: wrap; gap: 4px; }
+.ambassador-row-actions button, .ambassador-text-action { display: inline-flex; min-height: 25px; align-items: center; justify-content: center; gap: 4px; border: 1px solid #e3eae4; border-radius: 4px; background: #fff; padding: 0 7px; color: #557064; font-size: 8px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.ambassador-row-actions button:hover, .ambassador-text-action:hover { border-color: #b7d5bd; background: #f5faf5; color: #267748; }
+.ambassador-row-actions button:disabled, .ambassador-text-action:disabled { cursor: not-allowed; opacity: .48; }
+.ambassador-payouts { display: grid; gap: 11px; }
+.ambassador-payouts .admin-panel-heading { margin-bottom: 0; }
+.ambassador-payouts .admin-table { min-width: 690px; }
+.ambassador-confirm-form { display: flex; min-width: 225px; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ambassador-confirm-form input { width: 120px; min-width: 80px; min-height: 28px; border: 1px solid #e2e9e3; border-radius: 4px; padding: 0 6px; font: inherit; font-size: 8px; }
+.ambassador-confirm-form .ambassador-confirm-check { display: inline-flex; align-items: center; gap: 3px; color: #78877e; font-size: 7px; white-space: nowrap; }
+.ambassador-confirm-form .ambassador-confirm-check input { width: 12px; min-width: 12px; min-height: 12px; margin: 0; accent-color: #27854f; }
+.ambassador-confirm-form button { border: 1px solid #cfe2d2; border-radius: 4px; background: #f4faf5; padding: 0 7px; color: #267748; font-size: 8px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.ambassador-confirm-form button:disabled { opacity: .55; cursor: wait; }
+.ambassador-paid-note { display: inline-flex; align-items: center; gap: 4px; color: #318253; font-size: 8px; font-weight: 700; }
+.ambassador-payout-empty { margin: 0; border: 1px dashed #e2eae3; padding: 21px; color: #8a9790; font-size: 9px; text-align: center; }
+.ambassador-modal-backdrop { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; overflow-y: auto; background: rgba(19,38,33,.47); padding: 22px; backdrop-filter: blur(3px); }
+.ambassador-modal { display: grid; width: min(590px,100%); max-height: min(820px,calc(100dvh - 44px)); gap: 14px; overflow-y: auto; border: 1px solid #dfe8df; border-radius: 8px; background: #fff; padding: 20px; box-shadow: 0 22px 80px rgba(12,35,27,.2); }
+.ambassador-modal .admin-panel-heading { margin-bottom: 0; }
+.ambassador-modal .admin-form-actions { justify-content: flex-end; }
+.ambassador-modal-footnote { margin: 0; color: #8a9690; font-size: 8px; line-height: 1.55; }
+.ambassador-icon-button { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #e5ebe5; border-radius: 5px; background: #fff; color: #73847a; cursor: pointer; }
+.ambassador-history-modal { width: min(1000px,100%); }
+.ambassador-history-modal .admin-table { min-width: 700px; }
+.ambassador-risk { display: inline-flex; align-items: center; gap: 4px; color: #a25b4f; font-size: 8px; font-weight: 750; }
+.ambassador-risk.is-cleared { color: #318253; }
+.ambassador-risk + .ambassador-text-action { display: flex; margin-top: 6px; }
+.ambassador-history-modal .admin-table td > small { display: block; margin-top: 4px; }
+.ambassador-history-modal .admin-table td:last-child small { color: #74847e; }
+.ambassador-page .admin-pagination { margin-top: 2px; }
+@media (max-width: 900px) {
+  .ambassador-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (max-width: 620px) {
+  .ambassador-hero { min-height: 0; align-items: flex-start; flex-direction: column; padding: 19px; }
+  .ambassador-hero::after { right: -78px; }
+  .ambassador-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+  .ambassador-metric { min-height: 93px; padding: 10px; }
+  .ambassador-config-grid { grid-template-columns: minmax(0,1fr); }
+  .ambassador-link-template { grid-column: auto; }
+  .ambassador-config-footer { align-items: flex-start; flex-direction: column; }
+  .ambassador-directory .admin-panel-heading { align-items: flex-start; flex-direction: column; }
+  .ambassador-directory-tools { align-items: flex-start; flex-direction: column; }
+  .ambassador-modal-backdrop { align-items: end; padding: 0; }
+  .ambassador-modal { width: 100%; max-height: 92dvh; border-radius: 12px 12px 0 0; padding: 17px; }
+  .ambassador-modal .admin-form-actions { align-items: stretch; flex-direction: column-reverse; }
+}
+
 .admin-login-page, .admin-portal { min-height: 100vh; background: radial-gradient(ellipse at 50% 0, #eaf5ec 0, #f7f9fc 45%, #f7f9fc 100%); }
 .admin-login-page { display: grid; place-items: center; padding: 28px 18px; }
 .admin-login-card { display: grid; width: min(440px, 100%); justify-items: start; gap: 14px; border: 1px solid #e5eaf0; border-radius: 16px; background: #fff; padding: clamp(24px, 5vw, 40px); box-shadow: 0 24px 70px rgba(16,43,70,.09); }
@@ -1858,6 +1949,38 @@ input, select, textarea { max-width: 100%; }
 .referral-settings-error strong { color: #17364b; font-size: 12px; }
 .referral-settings-error p { margin: 4px 0 0; color: #859399; font-size: 9px; overflow-wrap: anywhere; }
 .referral-settings-error button { border: 1px solid #e4ebe6; border-radius: 7px; background: #fff; padding: 8px 10px; color: #38644a; font-size: 9px; font-weight: 700; }
+.ambassador-account-card { display: grid; gap: 14px; margin-top: 16px; border: 1px solid #dfece2; border-radius: 17px; background: radial-gradient(ellipse at 100% 0, #e9f8ec 0, transparent 39%), #fff; padding: 20px 22px; box-shadow: 0 8px 26px rgba(16,43,70,.045); }
+.ambassador-account-heading { display: flex; align-items: center; gap: 11px; }
+.ambassador-account-heading > span, .ambassador-invite-icon { display: grid; width: 39px; height: 39px; flex: none; place-items: center; border: 1px solid #d9eedc; border-radius: 12px; background: #f2faf3; color: #218d40; }
+.ambassador-account-heading small { color: #73907b; font-size: 8px; font-weight: 800; letter-spacing: .13em; }
+.ambassador-account-heading h2 { margin: 3px 0 0; color: #102b46; font: 600 19px/1.2 var(--serif); }
+.ambassador-account-card > p, .ambassador-account-card > div > p { margin: 0; color: #617680; font-size: 10px; line-height: 1.7; }
+.ambassador-account-status { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #567b60; font-size: 10px; line-height: 1.6; }
+.ambassador-account-status svg, .ambassador-application-status svg { flex: none; margin-top: 1px; }
+.ambassador-account-status.is-rejected, .ambassador-application-status.is-rejected { color: #9c4a3e; }
+.ambassador-invite-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 11px; border: 1px solid #e1ece3; border-radius: 12px; background: rgba(255,255,255,.78); padding: 14px; }
+.ambassador-invite-copy strong { color: #17364b; font-size: 11px; }
+.ambassador-invite-copy p { margin: 5px 0 0; color: #6a7e84; font-size: 10px; line-height: 1.65; }
+.ambassador-apply-button, .ambassador-application-submit { display: inline-flex; min-height: 39px; align-items: center; justify-content: center; gap: 8px; border: 1px solid #1b7938; border-radius: 8px; background: #218d40; padding: 0 13px; color: #fff; font-size: 10px; font-weight: 750; transition: background .16s ease, transform .16s ease; }
+.ambassador-apply-button { grid-column: 2; justify-self: start; }
+.ambassador-apply-button:hover, .ambassador-application-submit:hover { transform: translateY(-1px); background: #176f31; }
+.ambassador-apply-button:disabled, .ambassador-application-submit:disabled { cursor: wait; opacity: .65; transform: none; }
+.ambassador-application-status { display: flex; grid-column: 2; align-items: flex-start; gap: 7px; margin: 0; color: #567b60; font-size: 10px; line-height: 1.6; }
+.ambassador-application-status.is-pending { color: #8a6c2d; }
+.ambassador-application-form { display: grid; gap: 9px; }
+.ambassador-application-form label { display: flex; justify-content: space-between; color: #314d58; font-size: 10px; font-weight: 750; }
+.ambassador-application-form label span { color: #94a0a1; font-weight: 500; }
+.ambassador-application-form textarea { width: 100%; resize: vertical; border: 1px solid #dfe8e1; border-radius: 9px; background: rgba(255,255,255,.9); padding: 11px 12px; color: #17364b; font: inherit; font-size: 11px; line-height: 1.6; outline: none; transition: border-color .15s ease, box-shadow .15s ease; }
+.ambassador-application-form textarea:focus { border-color: #218d40; box-shadow: 0 0 0 3px #218d401c; }
+.ambassador-application-form textarea::placeholder { color: #9ba8a7; }
+.ambassador-application-submit { justify-self: start; }
+.ambassador-application-error { grid-column: 1 / -1; margin: 0; color: #a53e39; font-size: 10px; line-height: 1.5; }
+.ambassador-application-back { justify-self: start; border: 0; background: transparent; padding: 2px 0; color: #6c817f; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.ambassador-resubmit-button { margin-top: 10px; }
+.ambassador-applications-table { min-width: 720px; }
+.ambassador-applications-table td { vertical-align: top; }
+.ambassador-applications-table td > small { display: block; margin-top: 4px; }
+.ambassador-application-message { max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6 !important; }
 .referral-promo-backdrop { position: fixed; z-index: 150; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: rgba(8,26,39,.62); backdrop-filter: blur(5px); animation: referral-fade-in .2s ease both; }
 .referral-promo-dialog { position: relative; display: grid; width: min(100%, 470px); max-height: min(760px, calc(100dvh - 40px)); gap: 13px; overflow-y: auto; border: 1px solid rgba(255,255,255,.7); border-radius: 20px; background: radial-gradient(ellipse at 100% 0, #e6f6e8 0, transparent 42%), #fff; padding: 28px; box-shadow: 0 28px 100px rgba(2,18,29,.28); animation: referral-rise-in .28s cubic-bezier(.2,.8,.2,1) both; }
 .referral-promo-close { position: absolute; top: 13px; right: 13px; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #e4ebe6; border-radius: 50%; background: rgba(255,255,255,.84); color: #647782; transition: background .15s ease, color .15s ease; }
@@ -1882,6 +2005,8 @@ input, select, textarea { max-width: 100%; }
 @keyframes referral-rise-in { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @media (max-width: 620px) {
   .referral-settings-card { gap: 15px; border-radius: 14px; padding: 16px; }
+  .ambassador-account-card { gap: 13px; border-radius: 14px; padding: 16px; }
+  .ambassador-invite-card { padding: 12px; }
   .referral-settings-heading { flex-wrap: wrap; }
   .referral-reward-chip { margin-left: auto; }
   .referral-settings-intro { font-size: 11px; }

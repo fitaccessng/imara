@@ -6,7 +6,7 @@ import { Request, Response } from 'express';
 import { AuthenticatedRequest } from './auth.types';
 import { AuthService } from './auth.service';
 import { getSessionConfig } from './session-config';
-import { ChangePasswordDto, EmailDto, LoginDto, RegisterDto, ResetPasswordCodeDto, ResetPasswordDto, TokenDto, VerifyEmailCodeDto } from './dto';
+import { ChangePasswordDto, EmailDto, GoogleSignInDto, LoginDto, RegisterDto, ResetPasswordCodeDto, ResetPasswordDto, TokenDto, VerifyEmailCodeDto } from './dto';
 import { SessionGuard } from './session.guard';
 
 @Controller('auth')
@@ -36,8 +36,8 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  register(@Body() dto: RegisterDto) {
-    return this.auth.register(dto);
+  register(@Body() dto: RegisterDto, @Req() req: Request) {
+    return this.auth.register({ ...dto, registrationIp: req.ip });
   }
 
   @Post('login')
@@ -45,6 +45,19 @@ export class AuthController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const result = await this.auth.login(dto.email, dto.password, req.get('user-agent'));
+    this.setSessionCookie(res, result);
+    return { user: result.user, workspaceId: result.workspaceId };
+  }
+
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async google(
+    @Body() dto: GoogleSignInDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.signInWithGoogle(dto.idToken, req.get('user-agent'));
     this.setSessionCookie(res, result);
     return { user: result.user, workspaceId: result.workspaceId };
   }

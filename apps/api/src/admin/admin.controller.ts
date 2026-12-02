@@ -49,6 +49,16 @@ import {
 import { SupportTicketService } from '../support/support-ticket.service';
 import { ReferralsService } from '../referrals/referrals.service';
 import { UpdateReferralProgramDto } from '../referrals/referrals.dto';
+import { AmbassadorReferralsService } from '../referrals/ambassador-referrals.service';
+import {
+  ConfirmAmbassadorPayoutDto,
+  CreateAmbassadorAdjustmentDto,
+  CreateAmbassadorDto,
+  ReviewAmbassadorApplicationDto,
+  ReviewAmbassadorReferralDto,
+  UpdateAmbassadorDto,
+  UpdateAmbassadorProgramDto,
+} from '../referrals/ambassador-referrals.dto';
 import { Throttle } from '@nestjs/throttler';
 
 export interface PlatformAdminIdentity {
@@ -68,6 +78,7 @@ export class AdminController {
     private readonly supportTickets: SupportTicketService,
     private readonly auth: AuthService,
     private readonly referrals?: ReferralsService,
+    private readonly ambassadorReferrals?: AmbassadorReferralsService,
   ) {}
 
   @Get('me')
@@ -139,6 +150,132 @@ export class AdminController {
     @Req() request: PlatformAdminRequest,
   ) {
     return this.referrals!.updateProgramConfig(dto, request);
+  }
+
+  @Get('ambassador-program')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
+  ambassadorProgram() {
+    return this.ambassadorReferrals!.getProgram();
+  }
+
+  @Patch('ambassador-program')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  updateAmbassadorProgram(
+    @Body() dto: UpdateAmbassadorProgramDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.updateProgram(dto, request);
+  }
+
+  @Get('ambassador-program/summary')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
+  ambassadorProgramSummary(@Req() request: PlatformAdminRequest) {
+    return this.ambassadorReferrals!.summary(request);
+  }
+
+  @Get('ambassadors')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
+  ambassadors(@Query() query: AdminPageQueryDto, @Req() request: PlatformAdminRequest) {
+    return this.ambassadorReferrals!.listAmbassadors(query, request);
+  }
+
+  @Post('ambassadors')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  createAmbassador(@Body() dto: CreateAmbassadorDto, @Req() request: PlatformAdminRequest) {
+    return this.ambassadorReferrals!.createAmbassador(dto, request);
+  }
+
+  @Get('ambassador-applications')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
+  ambassadorApplications(@Query() query: AdminPageQueryDto, @Req() request: PlatformAdminRequest) {
+    return this.ambassadorReferrals!.listApplications(query, request);
+  }
+
+  @Post('ambassador-applications/:id/review')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  reviewAmbassadorApplication(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ReviewAmbassadorApplicationDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.reviewApplication(id, dto, request);
+  }
+
+  @Patch('ambassadors/:id')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  updateAmbassador(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: UpdateAmbassadorDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.updateAmbassador(id, dto, request);
+  }
+
+  @Get('ambassadors/:id/referrals')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
+  ambassadorReferralHistory(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query() query: AdminPageQueryDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.referralHistory(id, query, request);
+  }
+
+  @Patch('ambassador-referrals/:id/review')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  reviewAmbassadorReferral(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ReviewAmbassadorReferralDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.reviewReferral(id, dto, request);
+  }
+
+  @Post('ambassadors/:id/commissions/adjust')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  adjustAmbassadorCommission(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: CreateAmbassadorAdjustmentDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.createAdjustment(id, dto, request);
+  }
+
+  @Post('ambassadors/:id/commissions/approve')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  approveAmbassadorCommissions(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.approveCommissions(id, request);
+  }
+
+  @Post('ambassadors/:id/payouts')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  createAmbassadorPayout(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.createPayout(id, request);
+  }
+
+  @Post('ambassador-payouts/:id/approve')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  approveAmbassadorPayout(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.approvePayout(id, request);
+  }
+
+  @Post('ambassador-payouts/:id/confirm')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  confirmAmbassadorPayout(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ConfirmAmbassadorPayoutDto,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.confirmPayout(id, dto, request);
   }
 
   @Patch('plans/:plan')

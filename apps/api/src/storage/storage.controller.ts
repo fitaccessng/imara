@@ -21,12 +21,13 @@ import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionGuard } from '../auth/session.guard';
-import { CreateFolderDto, MoveFolderDto, RenameFolderDto, ReplaceFileContentDto, SearchFilesDto, SetOcrTextDto, UpdateFavoriteDto, UpdateFileExpiryDto, UpdateFileOrganizationDto, UploadFileDto } from './storage.dto';
+import { CreateFolderDto, MoveFolderDto, RenameFileDto, RenameFolderDto, ReplaceFileContentDto, SearchFilesDto, SetOcrTextDto, UpdateFavoriteDto, UpdateFileExpiryDto, UpdateFileOrganizationDto, UploadFileDto } from './storage.dto';
 import { StorageService, type UploadInput } from './storage.service';
 import { TempUploadInterceptor } from './temp-upload.interceptor';
+import { VaultPlaintextGuard } from './vault-plaintext.guard';
 
 @Controller()
-@UseGuards(SessionGuard)
+@UseGuards(SessionGuard, VaultPlaintextGuard)
 export class StorageController {
   constructor(private readonly storage: StorageService) {}
 
@@ -75,6 +76,15 @@ export class StorageController {
     @Body() dto: UpdateFileOrganizationDto,
   ) {
     return this.storage.updateOrganization(req.auth.userId, id, dto);
+  }
+
+  @Patch('files/:id')
+  renameFile(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: RenameFileDto,
+  ) {
+    return this.storage.renameFile(req.auth.userId, id, dto.name);
   }
 
   @Patch('files/:id/expiry')

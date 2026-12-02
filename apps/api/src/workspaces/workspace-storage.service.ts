@@ -130,6 +130,47 @@ export class WorkspaceStorageService {
     }));
   }
 
+  async recentFiles(workspaceId: string, userId: string) {
+    const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
+    const isAdministrator = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN;
+    const visibleFolderIds = isAdministrator
+      ? undefined
+      : await this.accessibleFileFolderIds(workspaceId, userId, 'viewFiles');
+
+    if (visibleFolderIds?.length === 0) return { workspaceId, files: [] };
+
+    const files = await this.prisma.storedFile.findMany({
+      where: {
+        workspaceId,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+        ...(visibleFolderIds ? { folderId: { in: visibleFolderIds } } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: {
+        id: true,
+        originalName: true,
+        sizeBytes: true,
+        createdAt: true,
+        folderId: true,
+        mimeType: true,
+      },
+    });
+
+    return {
+      workspaceId,
+      files: files.map(({ id, originalName, sizeBytes, createdAt, folderId, mimeType }) => ({
+        id,
+        name: originalName,
+        sizeBytes: sizeBytes.toString(),
+        createdAt,
+        folderId,
+        mimeType,
+      })),
+    };
+  }
+
   async setOcrText(workspaceId: string, userId: string, fileId: string, text: string) {
     const file = await this.authorizedFile(workspaceId, userId, fileId, 'viewFiles');
     const updated = await this.prisma.storedFile.updateMany({

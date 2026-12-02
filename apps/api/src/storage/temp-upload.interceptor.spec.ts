@@ -20,7 +20,7 @@ describe('temporary upload plan resolution', () => {
   const interceptorType = TempUploadInterceptor() as unknown as new (
     prisma: PrismaService,
     plans: PlanCatalogueService,
-  ) => { requestPlan(request: unknown): Promise<Plan | null> };
+  ) => { requestPlan(request: unknown, allowVaultRequest?: boolean): Promise<Plan | null> };
 
   it('uses the authenticated uploader account plan', async () => {
     const subscriptionFindUnique = jest.fn().mockResolvedValue({ plan: Plan.PRO });
@@ -58,7 +58,10 @@ describe('temporary upload plan resolution', () => {
 
   it("uses the file request creator's plan and rejects invalid requests before parsing", async () => {
     const token = 'r'.repeat(43);
-    const fileRequestFindFirst = jest.fn().mockResolvedValue({ creatorUserId: 'owner-id' });
+    const fileRequestFindFirst = jest.fn().mockResolvedValue({
+      creatorUserId: 'owner-id',
+      creator: { vaultAccount: null },
+    });
     const subscriptionFindUnique = jest.fn().mockResolvedValue({ plan: Plan.BUSINESS });
     const currentPlan = jest.fn().mockResolvedValue(Plan.BUSINESS);
     const interceptor = new interceptorType(
@@ -74,11 +77,35 @@ describe('temporary upload plan resolution', () => {
         revokedAt: null,
         creator: { accountStatus: 'ACTIVE' },
       },
-      select: { creatorUserId: true },
+      select: { creatorUserId: true, creator: { select: { vaultAccount: { select: { status: true } } } } },
     });
 
     await expect(interceptor.requestPlan({ params: { fileRequestToken: 'invalid' } }))
       .rejects.toThrow('File request not found');
+  });
+
+  it('rejects legacy multipart file requests for completed vaults before parsing, while reserving the encrypted route', async () => {
+    const token = 'v'.repeat(43);
+    const fileRequestFindFirst = jest.fn().mockResolvedValue({
+      creatorUserId: 'owner-id',
+      creator: { vaultAccount: { status: 'COMPLETE' } },
+    });
+    const prisma = {
+      fileRequest: { findFirst: fileRequestFindFirst },
+      subscription: { findUnique: jest.fn().mockResolvedValue({ plan: Plan.FREE }) },
+    };
+    const plans = { currentPlan: jest.fn().mockResolvedValue(Plan.FREE) };
+    const regular = new interceptorType(prisma as never, plans as never);
+    await expect(regular.requestPlan({ params: { fileRequestToken: token } }))
+      .rejects.toThrow('Plaintext uploads are disabled for this encrypted file request.');
+
+    const encryptedType = TempUploadInterceptor(undefined, { allowCompletedVaultFileRequest: true }) as unknown as new (
+      prisma: PrismaService,
+      plans: PlanCatalogueService,
+    ) => { requestPlan(request: unknown, allowVaultRequest?: boolean): Promise<Plan | null> };
+    const encrypted = new encryptedType(prisma as never, plans as never);
+    await expect(encrypted.requestPlan({ params: { fileRequestToken: token } }, true))
+      .resolves.toBe(Plan.FREE);
   });
 
   it('resolves public form uploads against the workspace owner plan', async () => {

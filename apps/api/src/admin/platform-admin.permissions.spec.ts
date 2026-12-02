@@ -22,6 +22,8 @@ describe('platform-admin permissions', () => {
     [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.SUBSCRIPTIONS_READ, true],
     [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.PAYMENTS_READ, true],
     [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.PAYMENTS_VERIFY, true],
+    [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.REFERRALS_READ, true],
+    [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.REFERRALS_UPDATE, true],
     [PlatformAdminRole.FINANCE_ADMIN, PlatformAdminPermission.PLATFORM_ADMINS_READ, false],
     [PlatformAdminRole.USER_MANAGEMENT_ADMIN, PlatformAdminPermission.PLATFORM_ADMINS_UPDATE, false],
     [PlatformAdminRole.SUPPORT_ADMIN, PlatformAdminPermission.USERS_READ, true],

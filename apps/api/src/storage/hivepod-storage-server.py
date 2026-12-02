@@ -143,7 +143,7 @@ class StorageHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(411)
             return
-        if size < 1 or size > MAX_OBJECT_BYTES:
+        if size < 0 or size > MAX_OBJECT_BYTES:
             self.send_error(413)
             return
         temporary_name = None

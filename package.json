@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "workspaces": [
     "apps/web",
-    "apps/api"
+    "apps/api",
+    "packages/e2ee"
   ],
   "scripts": {
     "dev": "npm run dev -w @imara/web",

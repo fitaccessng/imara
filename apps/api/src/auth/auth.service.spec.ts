@@ -284,6 +284,83 @@ describe('registration and login', () => {
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000 });
   });
 
+  it('persists an active ambassador code and registration reward during account creation', async () => {
+    const userCreate = jest.fn().mockResolvedValue({
+      ...user,
+      emailVerifiedAt: new Date(),
+    });
+    const referralCreate = jest.fn().mockResolvedValue({
+      id: 'ambassador-referral-id',
+      registrationRewardNaira: 500n,
+    });
+    const commissionCreate = jest.fn().mockResolvedValue({});
+    const tx = {
+      planCatalogue: { findUnique: jest.fn().mockResolvedValue({ storageLimitBytes: 12_345n }) },
+      ambassador: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ambassador-id',
+          email: 'influencer@example.com',
+          referralCode: 'AMB123ABC',
+          status: 'ACTIVE',
+          linkEnabled: true,
+          registrationRateNaira: 500n,
+          activationRateNaira: 2500n,
+        }),
+      },
+      ambassadorProgramConfig: {
+        upsert: jest.fn().mockResolvedValue({ active: true }),
+      },
+      ambassadorReferral: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: referralCreate,
+        updateMany: jest.fn(),
+      },
+      ambassadorCommission: { create: commissionCreate },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      user: { create: userCreate },
+    };
+    const transaction = jest.fn(async (
+      callback: (client: typeof tx) => Promise<unknown>,
+    ) => callback(tx));
+    const localMailer = {
+      isConfigured: () => true,
+      isLocalConsoleMode: () => true,
+    } as unknown as MailerService;
+    const registrationService = new AuthService(
+      { $transaction: transaction } as unknown as PrismaService,
+      localMailer,
+      planService as never,
+    );
+    jest.mocked(hashPassword).mockResolvedValue('stored-hash');
+
+    await registrationService.register({
+      email: user.email,
+      password: 'a sufficiently long password',
+      name: user.name,
+      referralCode: 'AMB123ABC',
+      registrationIp: '192.0.2.10',
+    });
+
+    expect(tx.ambassador.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { referralCode: 'AMB123ABC' },
+    }));
+    expect(referralCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        ambassadorId: 'ambassador-id',
+        referredUserId: user.id,
+        referralCode: 'AMB123ABC',
+      }),
+    }));
+    expect(commissionCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        referredUserId: user.id,
+        type: 'REGISTRATION',
+        amountNaira: 500n,
+        status: 'PENDING',
+      }),
+    }));
+  });
+
   it('returns registration while verification email delivery is still pending', async () => {
     const userCreate = jest.fn().mockResolvedValue({
       ...user,
@@ -390,6 +467,161 @@ describe('session management', () => {
     expect(sessionUpdateMany).toHaveBeenCalledWith({
       where: { id: 'someone-elses-session', userId: 'owner-id', revokedAt: null },
       data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  describe('Google sign-in', () => {
+    const identity = {
+      email: '  GOOGLE.USER@EXAMPLE.COM ',
+      email_verified: true,
+      name: ' Google User ',
+    };
+    const verifiedAt = new Date('2026-11-01T10:00:00.000Z');
+    const createdUser = {
+      id: 'google-user-id',
+      email: 'google.user@example.com',
+      name: 'Google User',
+      role: 'USER',
+      accountStatus: 'ACTIVE',
+      emailVerifiedAt: verifiedAt,
+    };
+    const lookup = jest.fn();
+    const txLookup = jest.fn();
+    const createUser = jest.fn();
+    const accountLock = jest.fn();
+    const sessionCreate = jest.fn();
+    const workspaceFindFirst = jest.fn();
+    const planFindUnique = jest.fn();
+    const tx = {
+      user: {
+        findUnique: txLookup,
+        create: createUser,
+        updateMany: accountLock,
+      },
+      planCatalogue: { findUnique: planFindUnique },
+      session: { create: sessionCreate },
+      workspaceMember: { findFirst: workspaceFindFirst },
+    };
+    const transaction = jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
+    const verify = jest.fn();
+    const acceptPendingInvitationForUser = jest.fn();
+    let googleService: AuthService;
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      lookup.mockResolvedValue(null);
+      txLookup.mockResolvedValue(null);
+      createUser.mockResolvedValue(createdUser);
+      accountLock.mockResolvedValue({ count: 1 });
+      sessionCreate.mockResolvedValue({ id: 'google-session-id' });
+      workspaceFindFirst.mockResolvedValue(null);
+      planFindUnique.mockResolvedValue({ storageLimitBytes: 1234n });
+      verify.mockResolvedValue(identity);
+      acceptPendingInvitationForUser.mockResolvedValue(null);
+      jest.mocked(hashPassword).mockResolvedValue('random-password-hash');
+
+      googleService = new AuthService(
+        {
+          user: { findUnique: lookup },
+          $transaction: transaction,
+        } as unknown as PrismaService,
+        {} as MailerService,
+        planService as never,
+        { acceptPendingInvitationForUser } as never,
+        { verify } as never,
+      );
+    });
+
+    it('creates a verified personal free account, accepts a pending invitation, and creates a session', async () => {
+      const result = await googleService.signInWithGoogle('opaque-google-id-token', 'Browser/1');
+
+      expect(verify).toHaveBeenCalledWith('opaque-google-id-token');
+      expect(hashPassword).toHaveBeenCalledWith(expect.any(String));
+      const generatedPassword = jest.mocked(hashPassword).mock.calls[0][0];
+      expect(generatedPassword).toHaveLength(43);
+      expect(createUser).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          email: 'google.user@example.com',
+          name: 'Google User',
+          passwordHash: 'random-password-hash',
+          referralCode: expect.stringMatching(/^[A-F0-9]{32}$/),
+          emailVerifiedAt: expect.any(Date),
+          subscription: {
+            create: {
+              plan: 'FREE',
+              storageLimitBytes: 1234n,
+              storageUsedBytes: 0n,
+            },
+          },
+        }),
+        select: expect.any(Object),
+      });
+      expect(acceptPendingInvitationForUser).toHaveBeenCalledWith(createdUser.id);
+      expect(sessionCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: createdUser.id,
+          tokenHash: expect.any(String),
+          userAgent: 'Browser/1',
+        }),
+      });
+      expect(result.user).toEqual({
+        id: createdUser.id,
+        email: createdUser.email,
+        name: createdUser.name,
+        role: createdUser.role,
+        emailVerified: true,
+      });
+      expect(result.user).not.toHaveProperty('passwordHash');
+      expect(result).not.toHaveProperty('google');
+    });
+
+    it('signs in an existing verified active account and handles pending invitations', async () => {
+      lookup.mockResolvedValue(createdUser);
+
+      await googleService.signInWithGoogle('opaque-google-id-token');
+
+      expect(createUser).not.toHaveBeenCalled();
+      expect(acceptPendingInvitationForUser).toHaveBeenCalledWith(createdUser.id);
+      expect(sessionCreate).toHaveBeenCalled();
+    });
+
+    it('preserves service-unavailable when Google sign-in is not configured', async () => {
+      verify.mockRejectedValue(new ServiceUnavailableException('Google sign-in is unavailable'));
+
+      await expect(googleService.signInWithGoogle('opaque-google-id-token'))
+        .rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('resolves a concurrent email-unique conflict to the verified account instead of creating duplicates', async () => {
+      lookup.mockResolvedValueOnce(null).mockResolvedValueOnce(createdUser);
+      createUser.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('duplicate email', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }));
+
+      await googleService.signInWithGoogle('opaque-google-id-token');
+
+      expect(createUser).toHaveBeenCalledTimes(1);
+      expect(acceptPendingInvitationForUser).toHaveBeenCalledWith(createdUser.id);
+      expect(sessionCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ userId: createdUser.id }),
+      });
+    });
+
+    it.each([
+      [{ ...identity, email_verified: false }, null],
+      [identity, { ...createdUser, emailVerifiedAt: null }],
+      [identity, { ...createdUser, accountStatus: 'SUSPENDED' }],
+    ])('rejects unverified Google identity, unverified local users, and suspended users', async (verifiedIdentity, localUser) => {
+      verify.mockResolvedValue(verifiedIdentity);
+      if (localUser) lookup.mockResolvedValue(localUser);
+
+      await expect(googleService.signInWithGoogle('opaque-google-id-token'))
+        .rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(createUser).not.toHaveBeenCalled();
+      expect(sessionCreate).not.toHaveBeenCalled();
     });
   });
 

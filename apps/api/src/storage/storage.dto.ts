@@ -27,6 +27,13 @@ export class RenameFolderDto {
   name!: string;
 }
 
+export class RenameFileDto {
+  @IsString()
+  @Length(1, 255)
+  @Matches(/\S/, { message: 'File name cannot be empty' })
+  name!: string;
+}
+
 export class MoveFolderDto {
   @IsOptional()
   @IsUUID()

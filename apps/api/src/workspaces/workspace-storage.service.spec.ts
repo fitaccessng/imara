@@ -112,6 +112,93 @@ describe('workspace storage authorization', () => {
     expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'view-only-folder', 'downloadFiles');
   });
 
+  it.each([WorkspaceRole.OWNER, WorkspaceRole.ADMIN])(
+    'returns the latest ready recent files, including root files, for a %s',
+    async (role) => {
+      const createdAt = new Date('2026-11-30T12:00:00.000Z');
+      authorizeWorkspace.mockResolvedValue({ role });
+      fileFindMany.mockResolvedValue([{
+        id: 'recent-file',
+        originalName: 'minutes.pdf',
+        sizeBytes: 240n,
+        createdAt,
+        folderId: null,
+        mimeType: 'application/pdf',
+      }]);
+
+      await expect(service.recentFiles('workspace-a', 'admin-a')).resolves.toEqual({
+        workspaceId: 'workspace-a',
+        files: [{
+          id: 'recent-file',
+          name: 'minutes.pdf',
+          sizeBytes: '240',
+          createdAt,
+          folderId: null,
+          mimeType: 'application/pdf',
+        }],
+      });
+      expect(fileFindMany).toHaveBeenCalledWith({
+        where: {
+          workspaceId: 'workspace-a',
+          status: 'READY',
+          deletedAt: null,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        select: {
+          id: true,
+          originalName: true,
+          sizeBytes: true,
+          createdAt: true,
+          folderId: true,
+          mimeType: true,
+        },
+      });
+    },
+  );
+
+  it('limits members recent files to folders where they have viewFiles permission', async () => {
+    const newest = new Date('2026-11-30T12:00:00.000Z');
+    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
+    folderFindMany.mockResolvedValue([{ id: 'visible-folder' }, { id: 'private-folder' }]);
+    authorizeFolder.mockImplementation(async (_workspaceId: string, _userId: string, folderId: string, permission: string) => {
+      if (folderId !== 'visible-folder' || permission !== 'viewFiles') throw new NotFoundException();
+      return {};
+    });
+    fileFindMany.mockResolvedValue([{
+      id: 'visible-file',
+      originalName: 'visible.pdf',
+      sizeBytes: 120n,
+      createdAt: newest,
+      folderId: 'visible-folder',
+      mimeType: 'application/pdf',
+    }]);
+
+    await expect(service.recentFiles('workspace-a', 'staff-a')).resolves.toEqual({
+      workspaceId: 'workspace-a',
+      files: [{
+        id: 'visible-file',
+        name: 'visible.pdf',
+        sizeBytes: '120',
+        createdAt: newest,
+        folderId: 'visible-folder',
+        mimeType: 'application/pdf',
+      }],
+    });
+    expect(fileFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        workspaceId: 'workspace-a',
+        status: 'READY',
+        deletedAt: null,
+        folderId: { in: ['visible-folder'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    }));
+    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'visible-folder', 'viewFiles');
+    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'private-folder', 'viewFiles');
+  });
+
   it('searches visible workspace files by OCR content without returning OCR text', async () => {
     authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
     folderFindMany.mockResolvedValue([{ id: 'visible-folder' }, { id: 'inaccessible-folder' }]);

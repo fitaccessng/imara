@@ -45,6 +45,7 @@ import { PaymentManagementPage } from "./PaymentManagementPage";
 import { PlatformSettingsPage } from "./PlatformSettingsPage";
 import { AdminRolesPage } from "./AdminRolesPage";
 import { AdminReferralProgramPage } from "./AdminReferralProgramPage";
+import { AmbassadorProgramPage } from "./AmbassadorProgramPage";
 import { AdminEmailComposerPage } from "./AdminEmailComposerPage";
 import { adminCurrency } from "./AdminManagementCommon";
 
@@ -369,6 +370,10 @@ function canManagePlatformAdmins(role: AdminRole) {
 
 function canManageAnnouncements(role: AdminRole) {
   return ["SUPER_ADMIN", "MARKETING_ADMIN"].includes(role);
+}
+
+function canManageReferrals(role: AdminRole) {
+  return ["SUPER_ADMIN", "MARKETING_ADMIN", "FINANCE_ADMIN"].includes(role);
 }
 
 function canViewSupportTickets(role: AdminRole) {
@@ -1725,6 +1730,7 @@ export function AdminDashboard({ identity, onSignOut, signingOut, signOutError }
     { to: "/admin/announcements", label: "Announcements", icon: Megaphone, visible: canManageAnnouncements(role) },
     { to: "/admin/email", label: "Email studio", icon: Mail, visible: canManageAnnouncements(role) },
     { to: "/admin/referrals", label: "Referral programme", icon: Gift, visible: canManageAnnouncements(role) },
+    { to: "/admin/ambassadors", label: "Ambassadors", icon: Users, visible: canManageReferrals(role) },
     { to: "/admin/support-tickets", label: "Support tickets", icon: LifeBuoy, visible: canViewSupportTickets(role) },
     { to: "/admin/analytics", label: "Analytics", icon: ChartNoAxesColumnIncreasing, visible: canViewAnalytics(role) },
     { to: "/admin/audit-logs", label: "Audit log", icon: Activity, visible: canViewAudit(role) },
@@ -1771,6 +1777,7 @@ export function AdminDashboard({ identity, onSignOut, signingOut, signOutError }
             <Route path="announcements" element={canManageAnnouncements(role) ? <AdminAnnouncements /> : <AdminRouteBlocked />} />
             <Route path="email" element={canManageAnnouncements(role) ? <AdminEmailComposerPage /> : <AdminRouteBlocked />} />
             <Route path="referrals" element={canManageAnnouncements(role) ? <AdminReferralProgramPage /> : <AdminRouteBlocked />} />
+            <Route path="ambassadors" element={canManageReferrals(role) ? <AmbassadorProgramPage /> : <AdminRouteBlocked />} />
             <Route path="support-tickets" element={canViewSupportTickets(role) ? <AdminSupportTickets /> : <AdminRouteBlocked />} />
             <Route path="support-tickets/:id" element={canViewSupportTickets(role) ? <AdminSupportTicketDetail identity={identity} /> : <AdminRouteBlocked />} />
             <Route path="events" element={canViewEvents(role) ? <AdminEvents /> : <AdminRouteBlocked />} />

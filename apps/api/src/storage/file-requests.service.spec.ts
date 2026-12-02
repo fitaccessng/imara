@@ -3,6 +3,8 @@ jest.mock('@nestjs/common', () => {
   return {
     Injectable: () => (target: unknown) => target,
     NotFoundException: MockHttpException,
+    ConflictException: MockHttpException,
+    ForbiddenException: MockHttpException,
   };
 });
 
@@ -17,11 +19,14 @@ describe('FileRequestsService', () => {
   const fileRequestFindMany = jest.fn();
   const fileRequestFindFirst = jest.fn();
   const fileRequestUpdateMany = jest.fn();
+  const vaultAccountFindUnique = jest.fn().mockResolvedValue(null);
   const tx = {
+    vaultAccount: { findUnique: vaultAccountFindUnique },
     folder: { findFirst: folderFindFirst },
     fileRequest: { create: fileRequestCreate },
   };
   const prisma = {
+    vaultAccount: { findUnique: vaultAccountFindUnique },
     folder: { findFirst: folderFindFirst },
     fileRequest: {
       create: fileRequestCreate,
@@ -35,7 +40,10 @@ describe('FileRequestsService', () => {
   const plans = { currentPlan: jest.fn().mockResolvedValue(Plan.FREE) };
   const service = new FileRequestsService(prisma as never, storage as never, plans as never);
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    vaultAccountFindUnique.mockResolvedValue(null);
+  });
 
   it('creates a link using a random bearer token and stores only its hash', async () => {
     folderFindFirst.mockResolvedValue({ id: 'folder-id' });
@@ -53,6 +61,7 @@ describe('FileRequestsService', () => {
       title: 'Receipts',
       message: 'Please include originals.',
     });
+
     expect(result).toMatchObject({
       id: 'request-id',
       title: 'Receipts',
@@ -82,6 +91,26 @@ describe('FileRequestsService', () => {
     expect(JSON.stringify(fileRequestCreate.mock.calls[0][0])).not.toContain(result.token);
   });
 
+  it('creates an encrypted request without storing caller plaintext fields', async () => {
+    vaultAccountFindUnique.mockResolvedValue({
+      status: 'COMPLETE',
+      publicKey: 'opaque-public-key',
+    });
+    fileRequestCreate.mockResolvedValue({ id: 'encrypted-request-id', createdAt: new Date() });
+    const result = await service.createEncrypted('owner-id', {
+      encryptedTitle: 'encrypted-title-ciphertext',
+      encryptedMessage: 'encrypted-message-ciphertext',
+    });
+    expect(result).toMatchObject({ id: 'encrypted-request-id', encrypted: true });
+    expect(fileRequestCreate.mock.calls[0][0].data).toEqual(expect.objectContaining({
+      title: 'Encrypted file request',
+      encryptedTitle: 'encrypted-title-ciphertext',
+      encryptedMessage: 'encrypted-message-ciphertext',
+      encryptedUploadPublicKey: 'opaque-public-key',
+    }));
+    expect(fileRequestCreate.mock.calls[0][0].data).not.toHaveProperty('plaintextTitle');
+  });
+
   it('does not allow choosing another account or workspace folder', async () => {
     folderFindFirst.mockResolvedValue(null);
     await expect(service.create('owner-id', { title: 'Collect files', destinationFolderId: 'foreign-folder' }))
@@ -98,10 +127,15 @@ describe('FileRequestsService', () => {
       id: 'request-id',
       title: 'Photos',
       message: null,
+      encrypted: false,
       folderId: null,
       folder: null,
       createdAt: new Date(),
       revokedAt: null,
+      encryptedTitle: null,
+      encryptedMessage: null,
+      encryptedFolderName: null,
+      creator: { vaultAccount: null },
       _count: { uploads: 3 },
     }];
     fileRequestFindMany.mockResolvedValue(rows);
@@ -109,6 +143,7 @@ describe('FileRequestsService', () => {
       id: 'request-id',
       title: 'Photos',
       message: null,
+      encrypted: false,
       createdAt: rows[0].createdAt,
       destinationFolderId: null,
       destinationFolderName: null,
@@ -151,9 +186,11 @@ describe('FileRequestsService', () => {
       creator: {
         name: 'Owner',
         accountStatus: 'ACTIVE',
+        vaultAccount: null,
         subscription: { id: 'subscription-id', userId: 'owner-id', plan: Plan.FREE, currentPeriodEnd: null },
       },
     });
+
     await expect(service.getPublicMetadata(token)).resolves.toEqual({
       title: 'Photos',
       message: 'Send your photos.',
@@ -167,12 +204,17 @@ describe('FileRequestsService', () => {
       select: {
         title: true,
         message: true,
+        encryptedTitle: true,
+        encryptedMessage: true,
+        encryptedFolderName: true,
+        encryptedUploadPublicKey: true,
         revokedAt: true,
         folder: { select: { name: true } },
         creator: {
           select: {
             name: true,
             accountStatus: true,
+            vaultAccount: { select: { status: true, publicKey: true, keyVersion: true } },
             subscription: { select: { id: true, userId: true, plan: true, currentPeriodEnd: true } },
           },
         },
@@ -190,6 +232,38 @@ describe('FileRequestsService', () => {
       'request-id',
       'Photos/2026/photo.jpg',
     );
+  });
+
+  it('returns only encrypted request metadata for completed vault owners', async () => {
+    fileRequestFindFirst.mockResolvedValue({
+      title: 'Encrypted file request',
+      message: null,
+      encryptedTitle: 'title-ciphertext',
+      encryptedMessage: 'message-ciphertext',
+      encryptedFolderName: 'folder-ciphertext',
+      encryptedUploadPublicKey: 'owner-public-key',
+      revokedAt: null,
+      folder: { name: 'must-not-leak' },
+      creator: {
+        name: 'must-not-leak',
+        accountStatus: 'ACTIVE',
+        vaultAccount: { status: 'COMPLETE', publicKey: 'owner-public-key', keyVersion: 3 },
+        subscription: { id: 'subscription-id', userId: 'owner-id', plan: Plan.FREE, currentPeriodEnd: null },
+      },
+    });
+    const result = await service.getPublicMetadata('e'.repeat(43));
+    expect(result).toEqual({
+      encrypted: true,
+      encryptedTitle: 'title-ciphertext',
+      encryptedMessage: 'message-ciphertext',
+      encryptedFolderName: 'folder-ciphertext',
+      uploadPublicKey: 'owner-public-key',
+      keyVersion: 3,
+      maxUploadBytes: '104857600',
+      active: true,
+      encryptedUploadsEnabled: true,
+    });
+    expect(JSON.stringify(result)).not.toContain('must-not-leak');
   });
 
   it('rejects malformed, unknown, and revoked tokens', async () => {

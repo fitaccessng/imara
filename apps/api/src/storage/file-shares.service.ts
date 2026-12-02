@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   Injectable,
+  ConflictException,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -41,14 +42,17 @@ export class FileSharesService {
           status: StoredFileStatus.READY,
           deletedAt: null,
         },
-        select: { id: true },
+        select: { id: true, encrypted: true },
       });
       if (!file) throw new NotFoundException('File not found');
+      if (file.encrypted) {
+        throw new ConflictException('Encrypted files must be shared through the encrypted-share endpoint.');
+      }
       return tx.publicFileShare.create({
         data: { fileId, tokenHash },
         select: { id: true, createdAt: true },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { id: share.id, token, createdAt: share.createdAt };
   }
 
@@ -195,22 +199,35 @@ export class FileSharesService {
         },
       },
       select: {
+        encryptedKeyEnvelope: true,
         file: {
           select: {
             objectKey: true,
             originalName: true,
             mimeType: true,
             sizeBytes: true,
+            encrypted: true,
+            encryptedMetadata: true,
+            vaultMetadataVersion: true,
           },
         },
       },
     });
     if (!share) throw new NotFoundException('Share not found');
-    return share.file;
+    return { ...share.file, encryptedKeyEnvelope: share.encryptedKeyEnvelope };
   }
 
   async getPublicMetadata(token: string) {
     const file = await this.publicFile(token);
+    if (file.encrypted) {
+      return {
+        encrypted: true,
+        metadataCiphertext: file.encryptedMetadata,
+        keyVersion: file.vaultMetadataVersion,
+        keyEnvelope: file.encryptedKeyEnvelope,
+        sizeBytes: file.sizeBytes.toString(),
+      };
+    }
     return {
       name: file.originalName,
       mimeType: file.mimeType,
@@ -223,8 +240,8 @@ export class FileSharesService {
     try {
       return {
         ...(await this.objects.get(file.objectKey)),
-        name: file.originalName,
-        contentType: file.mimeType,
+        name: file.encrypted ? 'ciphertext' : file.originalName,
+        contentType: file.encrypted ? 'application/octet-stream' : file.mimeType,
       };
     } catch (error) {
       if (error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;

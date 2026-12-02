@@ -599,3 +599,66 @@ same form and question, then consumes it into that response. Arbitrary file IDs
 or files from another workspace/form are rejected. Unsubmitted uploads remain
 ordinary quota-counted workspace files and can be managed/deleted through the
 normal authenticated workspace storage routes.
+
+## Encrypted personal vault foundation
+
+The authenticated `/api/v1/vault` routes provide a client-owned encryption
+foundation. `PUT /vault/key` registers an opaque client public key, algorithm
+label, and version. `POST /vault/migration` begins migration. For each existing
+personal file, create a reservation at `POST /vault/migration/uploads` with its
+ID, declared ciphertext byte length, encrypted metadata, nonce, wrapped file-key
+envelope, and key version. Upload zero-based 8 MiB parts to
+`PUT /vault/migration/uploads/:uploadId/parts/:partNumber`, finalize each at
+`POST /vault/migration/uploads/:uploadId/complete`, and register each folder's
+encrypted name at `PUT /vault/migration/folders`. Only then call
+`POST /vault/migration/complete`. Resume/status information is available at
+`GET /vault/migration/uploads/:uploadId` and reports received/missing part
+numbers without exposing object-storage keys.
+
+The API measures each received part, assembles and stats the ciphertext object,
+requires its measured size to match the reserved size, and atomically switches
+all personal file/folder metadata, quota counters, vault state, and personal
+share revocations. A migration cannot complete if files/folders changed while
+their encrypted replacements were being prepared or if any replacement is
+missing. Open uploads expire and release reservations; an owner may cancel an
+upload at `DELETE /vault/migration/uploads/:uploadId`. Old object deletion
+happens after database cutover because object storage cannot join the database
+transaction. Failed deletions remain tracked and can be retried at
+`POST /vault/cleanup`; the migration response also reports pending cleanup.
+
+After cutover, legacy personal-storage APIs and legacy device-backup APIs fail
+closed. `/vault/files` and `/vault/folders` return encrypted metadata only;
+`POST /vault/files` accepts ciphertext bytes and opaque metadata, and
+`GET /vault/files/:fileId/download` returns `application/octet-stream`.
+For resumable new encrypted files, reserve ciphertext bytes with
+`POST /vault/uploads` (folder ID, size, encrypted metadata, nonce, key envelope,
+key version), inspect resumable progress at `GET /vault/uploads/:uploadId`,
+upload zero-based 8 MiB parts at
+`PUT /vault/uploads/:uploadId/parts/:partNumber`, then finalize at
+`POST /vault/uploads/:uploadId/complete`. Finalization returns the stored file
+ID. The one-shot `POST /vault/files` is also available for smaller encrypted
+uploads. Both paths measure uploaded bytes and reconcile the same quota
+counters; the resumable path rejects a measured total that differs from its
+reservation.
+Any open/finalizing legacy device-backup upload prevents cutover until the
+existing expiry cleanup retires it; completed backup records are scrubbed and
+their leftover part objects are tracked for cleanup during cutover.
+Encrypted shares are created at `POST /vault/files/:fileId/shares` with an
+opaque recipient key envelope. Public share metadata contains ciphertext,
+envelope, and size only; public downloads stream the stored ciphertext as
+octet-stream. Encrypted requests use `POST /file-requests/encrypted` and public
+submissions use multipart `POST
+/file-requests/public/:fileRequestToken/encrypted-uploads`, with encrypted
+metadata, nonce, file-key envelope, and key version. Legacy public request
+uploads for migrating/completed vault owners are rejected before multipart
+files are written to temporary storage.
+
+This is not server-side encryption. Cryptographic operations, key generation,
+nonce safety, ciphertext authenticity, key-envelope correctness, and client
+verification are outside this API; the service treats these fields as opaque
+client values and does not verify that uploaded bytes are ciphertext. Clients
+must encrypt file contents and names before sending them. Structural metadata
+such as IDs, folder relationships, sizes, timestamps, and some upload/request
+relationships remains visible to the service. Encrypted vault key rotation and
+encrypted device backups are not implemented; legacy backup routes are
+intentionally blocked once vault migration is active/completed.

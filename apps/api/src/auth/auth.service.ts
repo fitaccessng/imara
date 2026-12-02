@@ -9,11 +9,13 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { randomInt, randomUUID } from 'crypto';
+import { randomBytes, randomInt, randomUUID } from 'crypto';
+import { isEmail } from 'class-validator';
 import {
   Plan,
   Prisma,
   StoredFileStatus,
+  User,
   UserAccountStatus,
   WorkspaceMemberStatus,
   WorkspaceRole,
@@ -26,7 +28,9 @@ import { getSessionConfig } from './session-config';
 import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
 import { serializePlanEntitlements } from '../subscriptions/plan-entitlements';
 import { creditVerifiedReferral } from '../referrals/referrals.service';
+import { createAmbassadorReferralAtSignup } from '../referrals/ambassador-referrals.service';
 import { WorkspacesService } from '../workspaces/workspaces.service';
+import { GoogleTokenVerifier } from './google-token-verifier';
 
 @Injectable()
 export class AuthService {
@@ -37,6 +41,7 @@ export class AuthService {
     private readonly mailer: MailerService,
     private readonly plans: PlanCatalogueService,
     @Optional() private readonly workspaces?: WorkspacesService,
+    @Optional() private readonly googleVerifier?: GoogleTokenVerifier,
   ) {}
 
   private requireMailer() {
@@ -76,7 +81,7 @@ export class AuthService {
 
   async register(input: {
     email: string; password: string; name: string; accountType?: 'PERSONAL' | 'BUSINESS';
-    workspaceName?: string; referralCode?: string;
+    workspaceName?: string; referralCode?: string; registrationIp?: string;
   }) {
     this.requireMailer();
     const skipEmailVerification = this.mailer.isLocalConsoleMode();
@@ -86,13 +91,19 @@ export class AuthService {
     try {
       user = await this.prisma.$transaction(async (tx) => {
         const freePlan = await this.plans.getPlan(Plan.FREE, tx);
-        const inviter = input.referralCode
+        const ambassador = input.referralCode
+          ? await tx.ambassador.findUnique({
+            where: { referralCode: input.referralCode.trim().toUpperCase() },
+            select: { id: true },
+          })
+          : null;
+        const inviter = input.referralCode && !ambassador
           ? await tx.user.findUnique({
             where: { referralCode: input.referralCode.trim().toUpperCase() },
             select: { id: true },
           })
           : null;
-        if (input.referralCode && !inviter) {
+        if (input.referralCode && !inviter && !ambassador) {
           throw new BadRequestException('Referral code is invalid');
         }
         const created = await tx.user.create({
@@ -114,6 +125,14 @@ export class AuthService {
         });
         if (skipEmailVerification && inviter) {
           await creditVerifiedReferral(tx, inviter.id);
+        }
+        if (ambassador) {
+          await createAmbassadorReferralAtSignup(tx, {
+            ambassadorId: ambassador.id,
+            referredUserId: created.id,
+            referredUserEmail: email,
+            registrationIp: input.registrationIp,
+          });
         }
         if (input.accountType === 'BUSINESS') {
           const workspaceName = input.workspaceName?.replace(/[\u0000-\u001f\u007f]/g, '').trim()
@@ -299,6 +318,113 @@ export class AuthService {
       throw new ForbiddenException('Verify your email before signing in');
     }
     return this.createSession(user, userAgent);
+  }
+
+  async signInWithGoogle(idToken: string, userAgent?: string) {
+    if (!this.googleVerifier) {
+      throw new ServiceUnavailableException('Google sign-in is unavailable');
+    }
+
+    let identity;
+    try {
+      identity = await this.googleVerifier.verify(idToken);
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) throw error;
+      // Keep token verification errors generic; never return provider diagnostics.
+      throw new UnauthorizedException('Google ID token is invalid');
+    }
+    if (identity.email_verified !== true || typeof identity.email !== 'string') {
+      throw new UnauthorizedException('Google ID token is invalid');
+    }
+
+    const email = identity.email.trim().toLowerCase();
+    if (!email || email.length > 320 || !isEmail(email)) {
+      throw new UnauthorizedException('Google ID token is invalid');
+    }
+    const name = (identity.name ?? '')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim()
+      .slice(0, 120)
+      || email.split('@')[0].slice(0, 120)
+      || 'Google user';
+    const select = {
+      id: true,
+      email: true,
+      name: true,
+      role: true,
+      emailVerifiedAt: true,
+      accountStatus: true,
+    } as const;
+
+    const existing = await this.prisma.user.findUnique({ where: { email }, select });
+    if (existing) {
+      this.assertGoogleAccountCanSignIn(existing);
+      await this.tryAcceptInvitation(existing.id);
+      return this.createSession(existing, userAgent);
+    }
+
+    // User.passwordHash is mandatory for every account. This random value is
+    // never returned or used as a login credential; only its Argon2 hash is stored.
+    const passwordHash = await hashPassword(randomBytes(32).toString('base64url'));
+    let account: Pick<User, 'id' | 'email' | 'name' | 'role' | 'emailVerifiedAt' | 'accountStatus'>;
+    try {
+      account = await this.prisma.$transaction(async (tx) => {
+        // Recheck inside the transaction so concurrent sign-ups converge on the
+        // same account rather than creating duplicate users or subscriptions.
+        const concurrentAccount = await tx.user.findUnique({ where: { email }, select });
+        if (concurrentAccount) {
+          this.assertGoogleAccountCanSignIn(concurrentAccount);
+          return concurrentAccount;
+        }
+
+        const freePlan = await this.plans.getPlan(Plan.FREE, tx);
+        const user = await tx.user.create({
+          data: {
+            email,
+            name,
+            passwordHash,
+            referralCode: randomUUID().replace(/-/g, '').toUpperCase(),
+            emailVerifiedAt: new Date(),
+            subscription: {
+              create: {
+                plan: Plan.FREE,
+                storageLimitBytes: freePlan.storageLimitBytes,
+                storageUsedBytes: 0n,
+              },
+            },
+          },
+          select,
+        });
+        return user;
+      }, { maxWait: 10_000 });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        // A separate transaction may have inserted the same email between our
+        // in-transaction check and create. Only sign in if that account is valid.
+        const concurrentAccount = await this.prisma.user.findUnique({ where: { email }, select });
+        if (concurrentAccount) {
+          this.assertGoogleAccountCanSignIn(concurrentAccount);
+          await this.tryAcceptInvitation(concurrentAccount.id);
+          return this.createSession(concurrentAccount, userAgent);
+        }
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+        throw new ServiceUnavailableException('Account creation is temporarily busy. Please try again in a moment.');
+      }
+      throw error;
+    }
+
+    await this.tryAcceptInvitation(account.id);
+    return this.createSession(account, userAgent);
+  }
+
+  private assertGoogleAccountCanSignIn(user: {
+    emailVerifiedAt: Date | null;
+    accountStatus: UserAccountStatus;
+  }) {
+    if (user.accountStatus !== UserAccountStatus.ACTIVE || !user.emailVerifiedAt) {
+      throw new UnauthorizedException('Google sign-in is not available for this account');
+    }
   }
 
   private async createSession(

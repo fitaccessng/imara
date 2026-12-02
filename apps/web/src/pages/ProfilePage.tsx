@@ -19,7 +19,7 @@ import { z } from "zod";
 
 import { useAuth } from "../auth/AuthProvider";
 import { apiRequest, type User } from "../lib/api";
-import { ReferralSettingsCard } from "../components/ReferralComponents";
+import { AmbassadorAccountCard, ReferralSettingsCard } from "../components/ReferralComponents";
 
 /* -------------------------------------------------------------------------- */
 /* Validation                                                                 */
@@ -412,6 +412,7 @@ export function ProfilePage() {
 
             <div id="referrals" className="scroll-mt-6">
               <ReferralSettingsCard />
+              <AmbassadorAccountCard />
             </div>
 
             {/* Security */}

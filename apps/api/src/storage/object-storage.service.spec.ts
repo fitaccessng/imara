@@ -84,6 +84,25 @@ describe('ObjectStorageService drivers', () => {
     expect(await readFile(path.join(directory, 'user-id/event-id/hashed-upload.bin'))).toEqual(bytes);
   });
 
+  it('stores and hashes an explicitly allowed empty object', async () => {
+    const sourcePath = path.join(directory, 'empty-upload');
+    await writeFile(sourcePath, Buffer.alloc(0));
+
+    await expect(storage.putAndHash(
+      'user-id/device-backup/empty/file',
+      { path: sourcePath, size: 0 },
+      'application/octet-stream',
+      { allowEmpty: true },
+    )).resolves.toBe(createHash('sha256').digest('hex'));
+    expect(await readFile(path.join(directory, 'user-id/device-backup/empty/file'))).toHaveLength(0);
+
+    await expect(storage.put(
+      'user-id/device-backup/disallowed-empty/file',
+      Buffer.alloc(0),
+      'application/octet-stream',
+    )).rejects.toThrow('uploaded file is invalid');
+  });
+
   it('rejects object keys that escape the storage root', async () => {
     await expect(storage.put('../outside.bin', Buffer.from('x'), 'text/plain'))
       .rejects.toBeInstanceOf(ServiceUnavailableException);
@@ -158,6 +177,31 @@ describe('ObjectStorageService drivers', () => {
       'https://storage.example.test/objects/user-id/workspaces/workspace-id/file-id',
       expect.objectContaining({ method: 'DELETE' }),
     );
+  });
+
+  it('sends an empty backup object as a zero-length HivePod PUT', async () => {
+    const sourcePath = path.join(directory, 'empty-hivepod-upload');
+    await writeFile(sourcePath, Buffer.alloc(0));
+    const fetchMock = jest.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    process.env.NODE_ENV = 'production';
+    process.env.OBJECT_STORAGE_DRIVER = 'hivepod';
+    process.env.HIVEPOD_STORAGE_URL = 'https://storage.example.test';
+    process.env.HIVEPOD_STORAGE_TOKEN = 'a'.repeat(64);
+
+    await expect(storage.putAndHash(
+      'user-id/device-backup/empty/file',
+      { path: sourcePath, size: 0 },
+      'application/octet-stream',
+      { allowEmpty: true },
+    )).resolves.toBe(createHash('sha256').digest('hex'));
+
+    const request = fetchMock.mock.calls[0][1]!;
+    expect(request).toMatchObject({
+      method: 'PUT',
+      headers: expect.objectContaining({ 'Content-Length': '0' }),
+      body: new Uint8Array(),
+    });
   });
 
   it('hashes a disk-backed HivePod upload as its stream is sent', async () => {

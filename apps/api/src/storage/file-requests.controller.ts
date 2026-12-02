@@ -20,7 +20,12 @@ import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionGuard } from '../auth/session.guard';
 import { UploadInput } from './storage.service';
 import { TempUploadInterceptor } from './temp-upload.interceptor';
-import { CreateFileRequestDto, FileRequestUploadDto } from './file-requests.dto';
+import {
+  CreateEncryptedFileRequestDto,
+  CreateFileRequestDto,
+  EncryptedFileRequestUploadDto,
+  FileRequestUploadDto,
+} from './file-requests.dto';
 import { FileRequestsService } from './file-requests.service';
 
 @Controller('file-requests')
@@ -32,6 +37,13 @@ export class FileRequestsController {
   @HttpCode(HttpStatus.CREATED)
   create(@Req() req: AuthenticatedRequest, @Body() dto: CreateFileRequestDto) {
     return this.requests.create(req.auth.userId, dto);
+  }
+
+  @Post('encrypted')
+  @UseGuards(SessionGuard)
+  @HttpCode(HttpStatus.CREATED)
+  createEncrypted(@Req() req: AuthenticatedRequest, @Body() dto: CreateEncryptedFileRequestDto) {
+    return this.requests.createEncrypted(req.auth.userId, dto);
   }
 
   @Get()
@@ -69,6 +81,21 @@ export class FileRequestsController {
     @Res() response: Response,
   ) {
     const uploaded = await this.requests.upload(token, file, dto.relativePath);
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.status(HttpStatus.CREATED).json(uploaded);
+  }
+
+  @Post('public/:fileRequestToken/encrypted-uploads')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseInterceptors(TempUploadInterceptor(undefined, { allowCompletedVaultFileRequest: true }))
+  async uploadEncrypted(
+    @Param('fileRequestToken') token: string,
+    @UploadedFile() file: UploadInput,
+    @Body() dto: EncryptedFileRequestUploadDto,
+    @Res() response: Response,
+  ) {
+    const uploaded = await this.requests.uploadEncrypted(token, file, dto);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.status(HttpStatus.CREATED).json(uploaded);

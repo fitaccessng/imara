@@ -1,5 +1,5 @@
 import { validate } from 'class-validator';
-import { LoginDto, RegisterDto } from './dto';
+import { GoogleSignInDto, LoginDto, RegisterDto } from './dto';
 
 function registration(password: string): RegisterDto {
   return Object.assign(new RegisterDto(), {
@@ -22,6 +22,18 @@ describe('registration password validation', () => {
     const errors = await validate(registration(password));
     const passwordErrors = errors.filter((error) => error.property === 'password');
     expect(passwordErrors.length === 0).toBe(valid);
+  });
+
+  describe('Google sign-in DTO validation', () => {
+    it('accepts a bounded ID token and rejects empty or oversized values', async () => {
+      const valid = Object.assign(new GoogleSignInDto(), { idToken: 'a'.repeat(100) });
+      const empty = Object.assign(new GoogleSignInDto(), { idToken: '' });
+      const oversized = Object.assign(new GoogleSignInDto(), { idToken: 'a'.repeat(8193) });
+
+      await expect(validate(valid)).resolves.toHaveLength(0);
+      await expect(validate(empty)).resolves.not.toHaveLength(0);
+      await expect(validate(oversized)).resolves.not.toHaveLength(0);
+    });
   });
 
   it('continues to accept shorter existing passwords at login', async () => {

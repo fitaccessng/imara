@@ -101,6 +101,36 @@ enum UserAccountStatus {
   SUSPENDED
 }
 
+enum AmbassadorStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum AmbassadorApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AmbassadorCommissionType {
+  REGISTRATION
+  ACTIVATION
+  ADJUSTMENT
+}
+
+enum AmbassadorCommissionStatus {
+  PENDING
+  APPROVED
+  PAID
+}
+
+enum AmbassadorPayoutStatus {
+  PENDING
+  APPROVED
+  PAID
+  REJECTED
+}
+
 enum PlatformAdminRole {
   SUPER_ADMIN
   USER_MANAGEMENT_ADMIN
@@ -308,6 +338,26 @@ enum PersonalDocumentType {
   INVOICE
 }
 
+enum DeviceBackupUploadStatus {
+  OPEN
+  FINALIZING
+  COMPLETED
+  EXPIRED
+}
+
+enum VaultStatus {
+  DISABLED
+  MIGRATING
+  COMPLETE
+}
+
+enum VaultMigrationUploadStatus {
+  OPEN
+  FINALIZING
+  READY
+  EXPIRED
+}
+
 model User {
   id                             String                         @id @default(uuid()) @db.Uuid
   email                          String                         @unique @db.VarChar(320)
@@ -326,6 +376,7 @@ model User {
   subscription                   Subscription?
   folders                        Folder[]
   files                          StoredFile[]
+  deviceBackupUploads            DeviceBackupUploadSession[]
   fileRequests                   FileRequest[]
   ownedWorkspaces                Workspace[]                    @relation("WorkspaceOwner")
   memberships                    WorkspaceMember[]
@@ -357,6 +408,9 @@ model User {
   referrer                       User?                          @relation("UserReferrals", fields: [referredByUserId], references: [id], onDelete: SetNull)
   referredUsers                  User[]                         @relation("UserReferrals")
   referralRewards                ReferralReward[]               @relation("ReferralRewardInviter")
+  ambassadorReferral             AmbassadorReferral?            @relation("AmbassadorReferredUser")
+  ambassadorProfile              Ambassador?                     @relation("AmbassadorAccount")
+  ambassadorApplication          AmbassadorApplication?
   personalNotes                  PersonalNote[]
   personalTasks                  PersonalTask[]
   personalDocuments              PersonalDocument[]
@@ -367,6 +421,10 @@ model User {
   personalMeetings               PersonalMeeting[]
   createdWorkspaceMeetings       WorkspaceMeeting[]             @relation("WorkspaceMeetingCreator")
   ownedWorkspaceForms            WorkspaceForm[]                @relation("WorkspaceFormOwner")
+  vaultAccount                     VaultAccount?
+  vaultMigrationUploads            VaultMigrationUpload[]
+  vaultEncryptedFolders            VaultEncryptedFolder[]
+  vaultCleanupArtifacts            VaultCleanupArtifact[]
 
   @@index([referredByUserId, emailVerifiedAt])
 }
@@ -495,7 +553,7 @@ model PersonalMeeting {
   user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   recordingFile   StoredFile?         @relation(fields: [recordingFileId], references: [id], onDelete: SetNull)
   actionItems     MeetingActionItem[]
-  calendarEvent   CalendarEvent?       @relation("CalendarPersonalMeeting")
+  calendarEvent   CalendarEvent?      @relation("CalendarPersonalMeeting")
 
   @@unique([userId, id])
   @@index([userId, startedAt])
@@ -588,6 +646,119 @@ model ReferralProgramConfig {
   updatedAt        DateTime @updatedAt
 }
 
+model AmbassadorProgramConfig {
+  id                    String   @id @default("default") @db.VarChar(32)
+  active                Boolean  @default(false)
+  linkTemplate          String   @default("https://www.useimara.space/register?ref={code}") @db.VarChar(500)
+  registrationRateNaira BigInt   @default(0)
+  activationRateNaira   BigInt   @default(0)
+  updatedAt             DateTime @updatedAt
+}
+
+model Ambassador {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  name                  String                 @db.VarChar(120)
+  email                 String                 @unique @db.VarChar(320)
+  referralCode          String                 @unique @db.VarChar(32)
+  status                AmbassadorStatus       @default(ACTIVE)
+  linkEnabled           Boolean                @default(true)
+  registrationRateNaira BigInt                 @default(0)
+  activationRateNaira   BigInt                 @default(0)
+  userId                String?                @unique @db.Uuid
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  user                  User?                  @relation("AmbassadorAccount", fields: [userId], references: [id], onDelete: SetNull)
+  referrals             AmbassadorReferral[]
+  commissions           AmbassadorCommission[]
+  payouts               AmbassadorPayout[]
+  applications          AmbassadorApplication[]
+
+  @@index([status, createdAt])
+}
+
+model AmbassadorApplication {
+  id            String                       @id @default(uuid()) @db.Uuid
+  applicantId   String                       @unique @db.Uuid
+  ambassadorId  String?                      @unique @db.Uuid
+  message       String?                      @db.VarChar(1000)
+  status        AmbassadorApplicationStatus  @default(PENDING)
+  reviewNote    String?                      @db.VarChar(1000)
+  submittedAt   DateTime                     @default(now())
+  reviewedAt    DateTime?
+  reviewedById  String?                      @db.Uuid
+  applicant     User                         @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  ambassador   Ambassador?                  @relation(fields: [ambassadorId], references: [id], onDelete: SetNull)
+
+  @@index([status, submittedAt])
+}
+
+model AmbassadorReferral {
+  id                      String                 @id @default(uuid()) @db.Uuid
+  ambassadorId            String                 @db.Uuid
+  referredUserId          String                 @unique @db.Uuid
+  referralCode            String                 @db.VarChar(32)
+  registrationRewardNaira BigInt                 @default(0)
+  activationRewardNaira   BigInt                 @default(0)
+  registrationIpHash      String?                @db.Char(64)
+  suspicious              Boolean                @default(false)
+  riskReasons             String[]               @default([])
+  riskReviewedAt          DateTime?
+  riskReviewedById        String?                @db.Uuid
+  riskCleared             Boolean                @default(false)
+  activatedAt             DateTime?
+  createdAt               DateTime               @default(now())
+  ambassador              Ambassador             @relation(fields: [ambassadorId], references: [id], onDelete: Restrict)
+  referredUser            User                   @relation("AmbassadorReferredUser", fields: [referredUserId], references: [id], onDelete: Cascade)
+  commissions             AmbassadorCommission[]
+
+  @@index([ambassadorId, createdAt])
+  @@index([registrationIpHash, createdAt])
+}
+
+model AmbassadorCommission {
+  id             String                     @id @default(uuid()) @db.Uuid
+  ambassadorId   String                     @db.Uuid
+  referralId     String?                    @db.Uuid
+  referredUserId String?                    @db.Uuid
+  type           AmbassadorCommissionType
+  amountNaira    BigInt
+  status         AmbassadorCommissionStatus @default(PENDING)
+  reason         String?                    @db.VarChar(1000)
+  actorId        String?                    @db.Uuid
+  payoutId       String?                    @db.Uuid
+  approvedAt     DateTime?
+  approvedById   String?                    @db.Uuid
+  paidAt         DateTime?
+  paidById       String?                    @db.Uuid
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+  ambassador     Ambassador                 @relation(fields: [ambassadorId], references: [id], onDelete: Restrict)
+  referral       AmbassadorReferral?        @relation(fields: [referralId], references: [id], onDelete: SetNull)
+  payout         AmbassadorPayout?          @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  @@unique([referredUserId, type])
+  @@index([ambassadorId, status, createdAt])
+  @@index([payoutId])
+}
+
+model AmbassadorPayout {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  ambassadorId         String                 @db.Uuid
+  amountNaira          BigInt
+  status               AmbassadorPayoutStatus @default(PENDING)
+  transactionReference String?                @unique @db.VarChar(160)
+  approvedAt           DateTime?
+  approvedById         String?                @db.Uuid
+  paidAt               DateTime?
+  paidById             String?                @db.Uuid
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  ambassador           Ambassador             @relation(fields: [ambassadorId], references: [id], onDelete: Restrict)
+  commissions          AmbassadorCommission[]
+
+  @@index([ambassadorId, status, createdAt])
+}
+
 model PaymentAttempt {
   id          String               @id @default(uuid()) @db.Uuid
   userId      String               @db.Uuid
@@ -635,6 +806,11 @@ model Folder {
   workspace      Workspace?         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   permissions    FolderPermission[]
   fileRequests   FileRequest[]
+  vaultEncrypted VaultEncryptedFolder?
+  vaultUploadSessions VaultMigrationUpload[]
+  encryptedName String?            @db.Text
+  encryptionNonce String?           @db.VarChar(128)
+  vaultMetadataVersion Int?
 
   @@unique([workspaceId, id])
   @@index([userId, parentFolderId])
@@ -644,37 +820,37 @@ model Folder {
 }
 
 model StoredFile {
-  id                         String                    @id @default(uuid()) @db.Uuid
-  userId                     String                    @db.Uuid
-  fileRequestId              String?                   @db.Uuid
-  folderId                   String?                   @db.Uuid
-  objectKey                  String                    @unique @db.VarChar(512)
-  originalName               String                    @db.VarChar(255)
-  mimeType                   String                    @db.VarChar(255)
-  ocrText                    String?                   @db.Text
+  id                         String                     @id @default(uuid()) @db.Uuid
+  userId                     String                     @db.Uuid
+  fileRequestId              String?                    @db.Uuid
+  folderId                   String?                    @db.Uuid
+  objectKey                  String                     @unique @db.VarChar(512)
+  originalName               String                     @db.VarChar(255)
+  mimeType                   String                     @db.VarChar(255)
+  ocrText                    String?                    @db.Text
   sizeBytes                  BigInt
-  status                     StoredFileStatus          @default(UPLOADING)
-  uploadSource               StoredFileUploadSource    @default(STANDARD)
-  quotaReserved              Boolean                   @default(true)
-  isFavorite                 Boolean                   @default(false)
-  initialContentDraft        Boolean                   @default(false)
-  contentHash                String?                   @db.Char(64)
-  category                   FileCategory              @default(OTHER)
-  tags                       String[]                  @default([])
+  status                     StoredFileStatus           @default(UPLOADING)
+  uploadSource               StoredFileUploadSource     @default(STANDARD)
+  quotaReserved              Boolean                    @default(true)
+  isFavorite                 Boolean                    @default(false)
+  initialContentDraft        Boolean                    @default(false)
+  contentHash                String?                    @db.Char(64)
+  category                   FileCategory               @default(OTHER)
+  tags                       String[]                   @default([])
   deletedAt                  DateTime?
-  expiryDate                 DateTime?                 @db.Date
-  createdAt                  DateTime                  @default(now())
-  updatedAt                  DateTime                  @updatedAt
-  user                       User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  folder                     Folder?                   @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  fileRequest                FileRequest?              @relation("FileRequestUploads", fields: [fileRequestId], references: [id], onDelete: SetNull)
-  workspaceId                String?                   @db.Uuid
-  workspace                  Workspace?                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  eventId                    String?                   @db.Uuid
-  event                      Event?                    @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  expiryDate                 DateTime?                  @db.Date
+  createdAt                  DateTime                   @default(now())
+  updatedAt                  DateTime                   @updatedAt
+  user                       User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder                     Folder?                    @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  fileRequest                FileRequest?               @relation("FileRequestUploads", fields: [fileRequestId], references: [id], onDelete: SetNull)
+  workspaceId                String?                    @db.Uuid
+  workspace                  Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  eventId                    String?                    @db.Uuid
+  event                      Event?                     @relation(fields: [eventId], references: [id], onDelete: Restrict)
   approvalAttachments        ApprovalAttachment[]
-  signatureSourceRequests    SignatureRequest[]        @relation("SignatureSourceFile")
-  signatureFinalRequest      SignatureRequest?         @relation("SignatureFinalFile")
+  signatureSourceRequests    SignatureRequest[]         @relation("SignatureSourceFile")
+  signatureFinalRequest      SignatureRequest?          @relation("SignatureFinalFile")
   chatMessages               WorkspaceChatMessage[]
   deliveries                 FileDelivery[]
   publicShares               PublicFileShare[]
@@ -682,10 +858,18 @@ model StoredFile {
   workspaceTaskAttachments   WorkspaceTaskAttachment[]
   personalNoteAttachments    PersonalNoteAttachment[]
   personalTaskAttachments    PersonalTaskAttachment[]
-  linkedCalendarEvents       CalendarEvent[]           @relation("CalendarEventFile")
+  linkedCalendarEvents       CalendarEvent[]            @relation("CalendarEventFile")
   personalMeetingRecordings  PersonalMeeting[]
   workspaceMeetingRecordings WorkspaceMeeting[]
   workspaceFormUploads       WorkspaceFormUpload[]
+  deviceBackupUpload         DeviceBackupUploadSession?
+  vaultMigrationUploads       VaultMigrationUpload[]     @relation("VaultMigrationSource")
+  vaultUploadedAs             VaultMigrationUpload?      @relation("VaultUploadedFile")
+  encryptedMetadata          String?                    @db.Text
+  encryptionNonce            String?                    @db.VarChar(128)
+  encryptedFileKeyEnvelope   String?                    @db.Text
+  vaultMetadataVersion       Int?
+  encrypted                  Boolean                    @default(false)
 
   @@unique([workspaceId, id])
   @@unique([userId, id])
@@ -699,12 +883,64 @@ model StoredFile {
   @@index([userId, workspaceId, eventId, fileRequestId, status, deletedAt, expiryDate])
 }
 
+model DeviceBackupUploadSession {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  userId             String                       @db.Uuid
+  idempotencyKey     String?                      @db.VarChar(128)
+  originalName       String                       @db.VarChar(255)
+  mimeType           String                       @db.VarChar(255)
+  sizeBytes          BigInt
+  sha256             String                       @db.Char(64)
+  partSizeBytes      Int
+  objectKey          String                       @unique @db.VarChar(512)
+  previousObjectKey  String?                      @db.VarChar(512)
+  status             DeviceBackupUploadStatus     @default(OPEN)
+  storedFileId       String?                      @unique @db.Uuid
+  expiresAt          DateTime
+  artifactsCleanedAt DateTime?
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+  user               User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storedFile         StoredFile?                  @relation(fields: [storedFileId], references: [id], onDelete: SetNull)
+  parts              DeviceBackupUploadPart[]
+  artifacts          DeviceBackupUploadArtifact[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, expiresAt])
+  @@index([userId, status, expiresAt])
+}
+
+model DeviceBackupUploadPart {
+  sessionId   String                    @db.Uuid
+  partNumber  Int
+  objectKey   String                    @unique @db.VarChar(512)
+  sizeBytes   BigInt
+  contentHash String                    @db.Char(64)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+  session     DeviceBackupUploadSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, partNumber])
+  @@index([sessionId, createdAt])
+}
+
+model DeviceBackupUploadArtifact {
+  id        String                    @id @default(uuid()) @db.Uuid
+  sessionId String                    @db.Uuid
+  objectKey String                    @unique @db.VarChar(512)
+  createdAt DateTime                  @default(now())
+  session   DeviceBackupUploadSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
+
 model PublicFileShare {
   id        String     @id @default(uuid()) @db.Uuid
   fileId    String     @db.Uuid
   tokenHash String     @unique @db.Char(64)
   createdAt DateTime   @default(now())
   revokedAt DateTime?
+  encryptedKeyEnvelope String? @db.Text
   file      StoredFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@index([fileId, createdAt])
@@ -720,12 +956,103 @@ model FileRequest {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   revokedAt     DateTime?
+  encryptedTitle String? @db.Text
+  encryptedMessage String? @db.Text
+  encryptedFolderName String? @db.Text
+  encryptedUploadPublicKey String? @db.Text
   creator       User         @relation(fields: [creatorUserId], references: [id], onDelete: Cascade)
   folder        Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
   uploads       StoredFile[] @relation("FileRequestUploads")
 
   @@index([creatorUserId, createdAt])
   @@index([folderId])
+}
+
+// The API stores only client-provided public keys, ciphertext, and wrapped key
+// envelopes. It does not derive keys, encrypt/decrypt content, or verify crypto.
+model VaultAccount {
+  userId          String      @id @db.Uuid
+  status          VaultStatus @default(DISABLED)
+  publicKey       String?     @db.Text
+  keyAlgorithm    String?     @db.VarChar(64)
+  keyVersion      Int         @default(1)
+  migrationStartedAt DateTime?
+  migrationCompletedAt DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, updatedAt])
+}
+
+// A migration replacement is staged separately. Old file objects and metadata
+// remain authoritative until the account-wide cutover transaction succeeds.
+model VaultMigrationUpload {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  userId             String                       @db.Uuid
+  fileId             String?                      @db.Uuid
+  folderId           String?                      @db.Uuid
+  storedFileId       String?                      @unique @db.Uuid
+  migration          Boolean                      @default(true)
+  sourceUpdatedAt    DateTime?
+  expectedSizeBytes  BigInt
+  actualSizeBytes    BigInt                       @default(0)
+  partSizeBytes      Int
+  objectKey          String                       @unique @db.VarChar(512)
+  encryptedMetadata  String                       @db.Text
+  encryptionNonce    String                       @db.VarChar(128)
+  encryptedFileKeyEnvelope String                 @db.Text
+  keyVersion         Int
+  status             VaultMigrationUploadStatus   @default(OPEN)
+  expiresAt          DateTime
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+  user               User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file               StoredFile?                  @relation("VaultMigrationSource", fields: [fileId], references: [id], onDelete: Cascade)
+  storedFile         StoredFile?                  @relation("VaultUploadedFile", fields: [storedFileId], references: [id], onDelete: SetNull)
+  folder             Folder?                      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  parts              VaultMigrationPart[]
+
+  @@unique([userId, fileId])
+  @@index([userId, status, expiresAt])
+}
+
+model VaultMigrationPart {
+  uploadId    String              @db.Uuid
+  partNumber  Int
+  objectKey   String              @unique @db.VarChar(512)
+  sizeBytes   BigInt
+  contentHash String              @db.Char(64)
+  createdAt   DateTime            @default(now())
+  upload      VaultMigrationUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@id([uploadId, partNumber])
+  @@index([uploadId, createdAt])
+}
+
+model VaultEncryptedFolder {
+  folderId     String   @id @db.Uuid
+  userId       String   @db.Uuid
+  encryptedName String  @db.Text
+  encryptionNonce String @db.VarChar(128)
+  keyVersion   Int
+  sourceUpdatedAt DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder       Folder   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt])
+}
+
+model VaultCleanupArtifact {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  objectKey String   @unique @db.VarChar(512)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 model Event {
@@ -817,7 +1144,7 @@ model WorkspaceMeeting {
   creator         User                @relation("WorkspaceMeetingCreator", fields: [createdById], references: [id], onDelete: Restrict)
   recordingFile   StoredFile?         @relation(fields: [recordingFileId], references: [id], onDelete: SetNull)
   actionItems     MeetingActionItem[]
-  calendarEvent   CalendarEvent?       @relation("CalendarWorkspaceMeeting")
+  calendarEvent   CalendarEvent?      @relation("CalendarWorkspaceMeeting")
 
   @@unique([workspaceId, id])
   @@index([workspaceId, startedAt])
@@ -1005,41 +1332,41 @@ model WorkspaceChatMessage {
 }
 
 model CalendarEvent {
-  id                    String                     @id @default(uuid()) @db.Uuid
-  createdById           String                     @db.Uuid
-  workspaceId           String?                    @db.Uuid
-  title                 String                     @db.VarChar(200)
-  description           String?                    @db.VarChar(4000)
-  startsAt              DateTime
-  endsAt                DateTime
-  allDay                Boolean                    @default(false)
-  reminderMinutesBefore Int?
-  reminderAt            DateTime?
-  reminderRevision      Int                        @default(0)
-  reminderStatus        CalendarReminderStatus     @default(PENDING)
-  notificationRevision  Int                        @default(0)
-  linkedFileId          String?                    @db.Uuid
-  personalTaskId        String?                    @db.Uuid
-  workspaceTaskId       String?                    @db.Uuid
-  personalMeetingId     String?                    @db.Uuid
-  workspaceMeetingId    String?                    @db.Uuid
-  createdAt             DateTime                   @default(now())
-  updatedAt             DateTime                   @updatedAt
-  creator               User                       @relation("CalendarEventCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  workspace             Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  taggedUsers           CalendarEventTag[]
-  reminderDispatches    CalendarReminderDispatch[]
-  linkedFile            StoredFile?                @relation("CalendarEventFile", fields: [linkedFileId], references: [id], onDelete: SetNull)
-  personalTask          PersonalTask?              @relation("CalendarPersonalTask", fields: [personalTaskId], references: [id], onDelete: SetNull)
-  workspaceTask         WorkspaceTask?             @relation("CalendarWorkspaceTask", fields: [workspaceTaskId], references: [id], onDelete: SetNull)
-  linkedPersonalMeeting PersonalMeeting?            @relation("CalendarPersonalMeeting", fields: [createdById, personalMeetingId], references: [userId, id], onDelete: NoAction)
+  id                     String                     @id @default(uuid()) @db.Uuid
+  createdById            String                     @db.Uuid
+  workspaceId            String?                    @db.Uuid
+  title                  String                     @db.VarChar(200)
+  description            String?                    @db.VarChar(4000)
+  startsAt               DateTime
+  endsAt                 DateTime
+  allDay                 Boolean                    @default(false)
+  reminderMinutesBefore  Int?
+  reminderAt             DateTime?
+  reminderRevision       Int                        @default(0)
+  reminderStatus         CalendarReminderStatus     @default(PENDING)
+  notificationRevision   Int                        @default(0)
+  linkedFileId           String?                    @db.Uuid
+  personalTaskId         String?                    @db.Uuid
+  workspaceTaskId        String?                    @db.Uuid
+  personalMeetingId      String?                    @db.Uuid
+  workspaceMeetingId     String?                    @db.Uuid
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @updatedAt
+  creator                User                       @relation("CalendarEventCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  workspace              Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  taggedUsers            CalendarEventTag[]
+  reminderDispatches     CalendarReminderDispatch[]
+  linkedFile             StoredFile?                @relation("CalendarEventFile", fields: [linkedFileId], references: [id], onDelete: SetNull)
+  personalTask           PersonalTask?              @relation("CalendarPersonalTask", fields: [personalTaskId], references: [id], onDelete: SetNull)
+  workspaceTask          WorkspaceTask?             @relation("CalendarWorkspaceTask", fields: [workspaceTaskId], references: [id], onDelete: SetNull)
+  linkedPersonalMeeting  PersonalMeeting?           @relation("CalendarPersonalMeeting", fields: [createdById, personalMeetingId], references: [userId, id], onDelete: NoAction)
   linkedWorkspaceMeeting WorkspaceMeeting?          @relation("CalendarWorkspaceMeeting", fields: [workspaceId, workspaceMeetingId], references: [workspaceId, id], onDelete: NoAction)
 
+  @@unique([createdById, personalMeetingId])
+  @@unique([workspaceId, workspaceMeetingId])
   @@index([createdById, workspaceId, startsAt])
   @@index([workspaceId, startsAt, endsAt])
   @@index([reminderStatus, reminderAt])
-  @@unique([createdById, personalMeetingId])
-  @@unique([workspaceId, workspaceMeetingId])
 }
 
 model CalendarEventTag {

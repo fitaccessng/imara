@@ -2,6 +2,7 @@ jest.mock('@nestjs/common', () => {
   class MockHttpException extends Error {}
   return {
     Injectable: () => (target: unknown) => target,
+    ConflictException: MockHttpException,
     NotFoundException: MockHttpException,
     ServiceUnavailableException: MockHttpException,
   };
@@ -129,8 +130,41 @@ describe('FileSharesService', () => {
         revokedAt: null,
         file: { status: 'READY', deletedAt: null },
       }),
-      select: { file: { select: expect.objectContaining({ originalName: true, mimeType: true, sizeBytes: true }) } },
+      select: {
+        encryptedKeyEnvelope: true,
+        file: { select: expect.objectContaining({ originalName: true, mimeType: true, sizeBytes: true }) },
+      },
     }));
+  });
+
+  it('serializes an encrypted public share without leaking plaintext names or MIME types', async () => {
+    shareFindFirst.mockResolvedValue({
+      encryptedKeyEnvelope: 'opaque-envelope',
+      file: {
+        objectKey: 'private/ciphertext',
+        originalName: 'encrypted file',
+        mimeType: 'application/octet-stream',
+        sizeBytes: 512n,
+        encrypted: true,
+        encryptedMetadata: 'opaque-metadata-ciphertext',
+        vaultMetadataVersion: 4,
+      },
+    });
+
+    await expect(service.getPublicMetadata('d'.repeat(43))).resolves.toEqual({
+      encrypted: true,
+      metadataCiphertext: 'opaque-metadata-ciphertext',
+      keyVersion: 4,
+      keyEnvelope: 'opaque-envelope',
+      sizeBytes: '512',
+    });
+    const body = {} as never;
+    objects.get.mockResolvedValue({ body });
+    await expect(service.downloadPublic('d'.repeat(43))).resolves.toEqual({
+      body,
+      name: 'ciphertext',
+      contentType: 'application/octet-stream',
+    });
   });
 
   it('returns not found for malformed, unknown, or revoked public tokens', async () => {

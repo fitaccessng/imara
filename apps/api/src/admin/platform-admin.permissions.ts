@@ -50,6 +50,8 @@ export const PLATFORM_ADMIN_PERMISSIONS: Readonly<
     PlatformAdminPermission.SUBSCRIPTIONS_READ,
     PlatformAdminPermission.PAYMENTS_READ,
     PlatformAdminPermission.PAYMENTS_VERIFY,
+    PlatformAdminPermission.REFERRALS_READ,
+    PlatformAdminPermission.REFERRALS_UPDATE,
   ],
   [PlatformAdminRole.SUPPORT_ADMIN]: [
     PlatformAdminPermission.DASHBOARD_OVERVIEW_READ,

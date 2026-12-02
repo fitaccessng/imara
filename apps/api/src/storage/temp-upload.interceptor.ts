@@ -1,6 +1,7 @@
 import {
   CallHandler,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Logger,
   mixin,
@@ -8,7 +9,7 @@ import {
   NotFoundException,
   PayloadTooLargeException,
 } from '@nestjs/common';
-import { EventStatus, Plan } from '@prisma/client';
+import { EventStatus, Plan, VaultStatus } from '@prisma/client';
 import multer, { diskStorage } from 'multer';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, rm } from 'node:fs/promises';
@@ -33,7 +34,10 @@ interface RequestWithUpload extends Request {
   auth?: { userId: string };
 }
 
-export function TempUploadInterceptor() {
+export function TempUploadInterceptor(
+  maxFileSizeBytes?: number,
+  options: { allowCompletedVaultFileRequest?: boolean } = {},
+) {
   @Injectable()
   class TemporaryUploadInterceptor implements NestInterceptor {
     readonly logger = new Logger(TemporaryUploadInterceptor.name);
@@ -56,16 +60,19 @@ export function TempUploadInterceptor() {
     async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
       const request = context.switchToHttp().getRequest<RequestWithUpload>();
       const response = context.switchToHttp().getResponse<Response>();
-      const plan = await this.requestPlan(request);
+      const plan = await this.requestPlan(request, options.allowCompletedVaultFileRequest ?? false);
       const planLimit = plan ? getPlanMaxUploadBytes(plan) : getMaxUploadBytes();
       const isPublicFormQuestionUpload = typeof request.params?.questionId === 'string'
         && typeof request.params?.token === 'string';
       const fileLimit = isPublicFormQuestionUpload
         ? Math.min(planLimit, MAX_PUBLIC_FORM_UPLOAD_BYTES)
         : planLimit;
+      const effectiveFileLimit = maxFileSizeBytes
+        ? Math.min(fileLimit, maxFileSizeBytes)
+        : fileLimit;
       const parseMultipart = multer({
         storage: this.storage,
-        limits: { fileSize: fileLimit, files: 1, fields: 20, parts: 22, fieldSize: 64 * 1024 },
+        limits: { fileSize: effectiveFileLimit, files: 1, fields: 20, parts: 22, fieldSize: 64 * 1024 },
       }).single('file');
       try {
         await new Promise<void>((resolve, reject) => {
@@ -74,6 +81,9 @@ export function TempUploadInterceptor() {
       } catch (error) {
         await this.removeTemporaryFile(request);
         if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+          if (maxFileSizeBytes && maxFileSizeBytes <= fileLimit) {
+            throw new PayloadTooLargeException(`Upload parts may not exceed ${maxFileSizeBytes} bytes.`);
+          }
           if (plan) throw getPlanFileSizeException(plan);
           throw new PayloadTooLargeException({
             statusCode: 413,
@@ -100,8 +110,18 @@ export function TempUploadInterceptor() {
       }
     }
 
-    async requestPlan(request: RequestWithUpload): Promise<Plan | null> {
+    async requestPlan(request: RequestWithUpload, allowCompletedVaultFileRequest = false): Promise<Plan | null> {
       let userId = request.auth?.userId;
+      const requestPath = `${request.baseUrl ?? ''}${request.path ?? ''}`;
+      if (userId && requestPath.includes('/files/backup/')) {
+        const vault = await this.prisma.vaultAccount.findUnique({
+          where: { userId },
+          select: { status: true },
+        });
+        if (vault?.status === VaultStatus.COMPLETE) {
+          throw new ForbiddenException('Legacy device-backup uploads are disabled for completed encrypted vaults.');
+        }
+      }
       const fileRequestToken = request.params?.fileRequestToken;
       if (!userId && typeof fileRequestToken === 'string') {
         if (!/^[A-Za-z0-9_-]{43}$/.test(fileRequestToken)) {
@@ -113,9 +133,17 @@ export function TempUploadInterceptor() {
             revokedAt: null,
             creator: { accountStatus: 'ACTIVE' },
           },
-          select: { creatorUserId: true },
+          select: {
+            creatorUserId: true,
+            creator: { select: { vaultAccount: { select: { status: true } } } },
+          },
         });
         if (!fileRequest) throw new NotFoundException('File request not found');
+        const vaultStatus = fileRequest.creator.vaultAccount?.status;
+        if (vaultStatus && vaultStatus !== VaultStatus.DISABLED
+          && !(allowCompletedVaultFileRequest && vaultStatus === VaultStatus.COMPLETE)) {
+          throw new ForbiddenException('Plaintext uploads are disabled for this encrypted file request.');
+        }
         userId = fileRequest.creatorUserId;
       }
       const captureToken = request.params?.token;

@@ -4,6 +4,7 @@ jest.mock('@nestjs/common', () => {
     Injectable: () => (target: unknown) => target,
     BadRequestException: MockHttpException,
     ConflictException: MockHttpException,
+    ForbiddenException: MockHttpException,
     Logger: class {
       warn() {}
       debug() {}
@@ -69,11 +70,27 @@ describe('StorageService quota-safe uploads', () => {
     contentHash: null,
     category: FileCategory.OTHER,
     tags: [],
+    encryptedMetadata: null,
+    encryptionNonce: null,
+    encryptedFileKeyEnvelope: null,
+    vaultMetadataVersion: null,
+    encrypted: false,
     deletedAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
   const transactionClient = {
+    vaultAccount: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    ambassadorReferral: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    ambassadorCommission: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     event: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -217,6 +234,11 @@ describe('StorageService quota-safe uploads', () => {
       storageLimitBytes: 100n,
     });
     transactionClient.subscription.updateMany.mockResolvedValue({ count: 1 });
+    transactionClient.ambassadorReferral.findUnique.mockResolvedValue(null);
+    transactionClient.ambassadorReferral.updateMany.mockResolvedValue({ count: 1 });
+    transactionClient.ambassadorCommission.createMany.mockResolvedValue({ count: 1 });
+    transactionClient.vaultAccount.findUnique.mockResolvedValue(null);
+    transactionClient.vaultAccount.updateMany.mockResolvedValue({ count: 1 });
     transactionClient.storedFile.create.mockResolvedValue(fileRow);
     transactionClient.storedFile.findFirst.mockResolvedValue(fileRow);
     transactionClient.storedFile.updateMany.mockResolvedValue({ count: 1 });
@@ -473,6 +495,92 @@ describe('StorageService quota-safe uploads', () => {
     expect(result).not.toHaveProperty('objectKey');
   });
 
+  it('stores encrypted uploads with opaque metadata and no plaintext name, MIME type, or content hash', async () => {
+    transactionClient.vaultAccount.findUnique
+      .mockResolvedValueOnce({ status: 'COMPLETE' })
+      .mockResolvedValueOnce({ status: 'COMPLETE' });
+    const body = Buffer.from('not interpreted by the API');
+    const encryptedMetadata = {
+      encryptedMetadata: 'client-ciphertext',
+      encryptionNonce: 'client-nonce',
+      encryptedFileKeyEnvelope: 'client-key-envelope',
+      keyVersion: 1,
+    };
+    await service.upload('owner-id', {
+      buffer: body,
+      originalname: 'private-medical-record.pdf',
+      mimetype: 'application/pdf',
+      size: body.length,
+    }, undefined, undefined, undefined, undefined, false, encryptedMetadata);
+
+    expect(objects.put).toHaveBeenCalledWith(fileRow.objectKey, body, 'application/octet-stream');
+    expect(objects.putAndHash).not.toHaveBeenCalled();
+    const finalizedData = jest.mocked(transactionClient.storedFile.updateMany).mock.calls
+      .find(([args]) => 'encryptedMetadata' in args.data)?.[0].data;
+    expect(finalizedData).toEqual(expect.objectContaining({
+      originalName: 'encrypted file',
+      mimeType: 'application/octet-stream',
+      contentHash: null,
+      ocrText: null,
+      category: FileCategory.OTHER,
+      tags: [],
+      encrypted: true,
+      encryptedMetadata: 'client-ciphertext',
+      encryptionNonce: 'client-nonce',
+      encryptedFileKeyEnvelope: 'client-key-envelope',
+      vaultMetadataVersion: 1,
+    }));
+  });
+
+  it('creates a single activation commission only after a successful upload is finalized', async () => {
+    transactionClient.ambassadorReferral.findUnique.mockResolvedValue({
+      id: 'referral-id',
+      ambassadorId: 'ambassador-id',
+      referredUserId: 'owner-id',
+      activationRewardNaira: 2500n,
+      activatedAt: null,
+    });
+    transactionClient.ambassadorReferral.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    const upload = {
+      buffer: Buffer.alloc(12),
+      originalname: 'first-upload.pdf',
+      mimetype: 'application/pdf',
+      size: 12,
+    };
+    await service.upload('owner-id', upload);
+    await service.upload('owner-id', upload);
+
+    expect(transactionClient.ambassadorCommission.createMany).toHaveBeenCalledTimes(1);
+    expect(transactionClient.ambassadorCommission.createMany).toHaveBeenCalledWith({
+      data: [{
+        ambassadorId: 'ambassador-id',
+        referralId: 'referral-id',
+        referredUserId: 'owner-id',
+        type: 'ACTIVATION',
+        amountNaira: 2500n,
+        status: 'PENDING',
+      }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('does not activate a referral when object storage rejects an upload', async () => {
+    jest.mocked(objects.putAndHash).mockRejectedValueOnce(new Error('storage unavailable'));
+
+    await expect(service.upload('owner-id', {
+      buffer: Buffer.alloc(12),
+      originalname: 'failed-upload.pdf',
+      mimetype: 'application/pdf',
+      size: 12,
+    })).rejects.toThrow('File storage is temporarily unavailable');
+
+    expect(transactionClient.ambassadorReferral.findUnique).not.toHaveBeenCalled();
+    expect(transactionClient.ambassadorCommission.createMany).not.toHaveBeenCalled();
+  });
+
   it('marks editor-created documents as eligible for one initial content save', async () => {
     const body = Buffer.from('blank docx');
     await service.upload('owner-id', {
@@ -655,6 +763,77 @@ describe('StorageService quota-safe uploads', () => {
       },
       data: { isFavorite: true },
     });
+  });
+
+  it('renames only an active owned personal file and normalizes to a safe leaf name', async () => {
+    const activeFile = { ...fileRow, status: StoredFileStatus.READY, originalName: 'old.pdf' };
+    jest.mocked(prisma.storedFile.findFirst)
+      .mockResolvedValueOnce(activeFile)
+      .mockResolvedValueOnce(null);
+
+    await expect(service.renameFile('owner-id', 'file-id', '../reports/ report\u0000.pdf '))
+      .resolves.toEqual({ id: 'file-id', name: 'report.pdf' });
+
+    expect(prisma.storedFile.findFirst).toHaveBeenNthCalledWith(1, {
+      where: {
+        id: 'file-id',
+        userId: 'owner-id',
+        workspaceId: null,
+        eventId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      select: { id: true, folderId: true },
+    });
+    expect(prisma.storedFile.findFirst).toHaveBeenNthCalledWith(2, {
+      where: {
+        userId: 'owner-id',
+        workspaceId: null,
+        eventId: null,
+        folderId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+        originalName: 'report.pdf',
+        id: { not: 'file-id' },
+      },
+      select: { id: true },
+    });
+    expect(prisma.storedFile.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'file-id',
+        userId: 'owner-id',
+        workspaceId: null,
+        eventId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      data: { originalName: 'report.pdf' },
+    });
+  });
+
+  it('rejects a rename that conflicts with another active file in the same folder', async () => {
+    jest.mocked(prisma.storedFile.findFirst)
+      .mockResolvedValueOnce({ ...fileRow, status: StoredFileStatus.READY })
+      .mockResolvedValueOnce({ id: 'other-file-id' } as never);
+
+    await expect(service.renameFile('owner-id', 'file-id', 'report.pdf'))
+      .rejects.toThrow('A file with that name already exists here');
+    expect(prisma.storedFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not rename another user’s, workspace, trashed, or inactive file', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValueOnce(null);
+
+    await expect(service.renameFile('owner-id', 'file-id', 'report.pdf'))
+      .rejects.toThrow('File not found');
+    expect(prisma.storedFile.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.storedFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a rename whose normalized leaf is empty or a traversal segment', async () => {
+    await expect(service.renameFile('owner-id', 'file-id', '../')).rejects.toThrow('File name');
+    await expect(service.renameFile('owner-id', 'file-id', '..')).rejects.toThrow('File name');
+    expect(prisma.storedFile.findFirst).not.toHaveBeenCalled();
   });
 
   it('updates favourite state only for an owned personal folder', async () => {

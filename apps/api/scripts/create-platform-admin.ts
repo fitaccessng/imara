@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { Plan, PlatformAdminRole, UserRole } from '@prisma/client';
 import { hashPassword } from '../src/auth/password';
@@ -140,6 +141,7 @@ async function main(): Promise<void> {
           email,
           name,
           passwordHash,
+          referralCode: randomUUID().replace(/-/g, '').toUpperCase(),
           role: UserRole.ADMIN,
           emailVerifiedAt: new Date(),
           platformAdminProfile: {

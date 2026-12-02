@@ -8,6 +8,8 @@ For the source-verified current platform map, feature status, API/module overvie
 data model, mobile readiness, and known documentation drift, see
 [the current system audit](./docs/IMARA_CURRENT_SYSTEM_AUDIT.md). Some status
 statements below and in older documents predate the current implementation.
+For a page-by-page map of the browser experience, see the
+[IMARA Web Page & Feature Guide](./docs/IMARA_WEB_GUIDE.md).
 
 ## Stack
 

@@ -46,6 +46,13 @@ export class LoginDto {
   password!: string;
 }
 
+export class GoogleSignInDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8192)
+  idToken!: string;
+}
+
 export class EmailDto {
   @IsEmail()
   @MaxLength(320)
