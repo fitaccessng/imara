@@ -835,6 +835,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
             mimeType: 'application/octet-stream',
             sizeBytes: replacement.actualSizeBytes,
             sha256: '0'.repeat(64),
+            idempotencyKey: null,
           },
         });
         if (!updated.count) throw new ConflictException('A device-backup record changed during vault cutover.');

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Eraser, Highlighter, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, LoaderCircle, Pencil, Redo2, Save, Search, Strikethrough, Underline, Undo2, X } from "lucide-react";
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, ChevronUp, Eraser, Highlighter, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, LoaderCircle, Pencil, Redo2, Save, Search, Strikethrough, Underline, Undo2, X } from "lucide-react";
 import type * as XLSX from "@e965/xlsx";
 import type JSZip from "jszip";
 import { apiRequest } from "../lib/api";
@@ -565,6 +565,11 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   const [hasEdits, setHasEdits] = useState(false);
   const [changedCells, setChangedCells] = useState<string[]>([]);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
+  const [wordToolbarCollapsed, setWordToolbarCollapsed] = useState(() =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 620px)").matches
+  );
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [replaceFeedback, setReplaceFeedback] = useState("");
@@ -1359,61 +1364,67 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   if (preview?.paragraphs) {
     return (
       <div className="office-preview office-document-preview">
-        {canEdit && !preview.wordReadOnlyReason && <div className="office-preview-toolbar word-editor-toolbar" role="toolbar" aria-label="Word editing tools">
+        {canEdit && !preview.wordReadOnlyReason && <div className={`office-preview-toolbar word-editor-toolbar${wordToolbarCollapsed ? " is-collapsed" : ""}`} role="toolbar" aria-label="Word editing tools">
           {editing ? <>
-            <div className="word-editor-tool-group word-editor-history" aria-label="History">
-              <button type="button" className="word-editor-tool" aria-label="Undo" title="Undo" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("undo")}><Undo2 size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Redo" title="Redo" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("redo")}><Redo2 size={16} /></button>
+            <div className="word-editor-formatting" id="word-editor-formatting">
+              <div className="word-editor-tool-group word-editor-history" aria-label="History">
+                <button type="button" className="word-editor-tool" aria-label="Undo" title="Undo" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("undo")}><Undo2 size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Redo" title="Redo" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("redo")}><Redo2 size={16} /></button>
+              </div>
+              <span className="word-editor-tool-divider" aria-hidden="true" />
+              <div className="word-editor-tool-group word-editor-select-group" aria-label="Text style">
+                <select aria-label="Paragraph style" defaultValue="normal" onChange={(event) => applyWordBlockFormat(event.target.value)} onFocus={rememberWordSelection}>
+                  <option value="normal">Normal</option>
+                  <option value="title">Title</option>
+                  <option value="subtitle">Subtitle</option>
+                  <option value="heading1">Heading 1</option>
+                  <option value="heading2">Heading 2</option>
+                  <option value="heading3">Heading 3</option>
+                </select>
+                <select aria-label="Font family" defaultValue="Arial" onChange={(event) => applyWordInlineStyle("fontFamily", event.target.value)} onFocus={rememberWordSelection}>
+                  {["Arial", "Aptos", "Calibri", "Georgia", "Times New Roman", "Verdana"].map((font) => <option key={font} value={font}>{font}</option>)}
+                </select>
+                <select aria-label="Font size" defaultValue="11" onChange={(event) => applyWordInlineStyle("fontSize", `${event.target.value}pt`)} onFocus={rememberWordSelection}>
+                  {[8, 9, 10, 11, 12, 14, 16, 18, 24, 36].map((size) => <option key={size} value={size}>{size} pt</option>)}
+                </select>
+              </div>
+              <div className="word-editor-tool-group" aria-label="Character formatting">
+                <button type="button" className="word-editor-tool" aria-label="Bold" title="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("bold")}><Bold size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Italic" title="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("italic")}><Italic size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Underline" title="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("underline")}><Underline size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Strikethrough" title="Strikethrough" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("strikeThrough")}><Strikethrough size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Clear formatting" title="Clear formatting" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("removeFormat")}><Eraser size={16} /></button>
+                <label className="word-editor-color" title="Text color">
+                  <span>Text</span><input aria-label="Text color" type="color" defaultValue="#000000" onFocus={rememberWordSelection} onChange={(event) => applyWordInlineStyle("color", event.target.value)} />
+                </label>
+                <label className="word-editor-color" title="Text highlight">
+                  <Highlighter size={14} /><input aria-label="Text highlight color" type="color" defaultValue="#fff29a" onFocus={rememberWordSelection} onChange={(event) => applyWordInlineStyle("backgroundColor", event.target.value)} />
+                </label>
+              </div>
+              <span className="word-editor-tool-divider" aria-hidden="true" />
+              <div className="word-editor-tool-group" aria-label="Paragraph alignment and lists">
+                <button type="button" className="word-editor-tool" aria-label="Align left" title="Align left" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyLeft")}><AlignLeft size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Align center" title="Align center" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyCenter")}><AlignCenter size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Align right" title="Align right" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyRight")}><AlignRight size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Justify" title="Justify" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyFull")}><AlignJustify size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Bulleted list" title="Bulleted list" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("insertUnorderedList")}><List size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Numbered list" title="Numbered list" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("insertOrderedList")}><ListOrdered size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Decrease indent" title="Decrease indent" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("outdent")}><IndentDecrease size={16} /></button>
+                <button type="button" className="word-editor-tool" aria-label="Increase indent" title="Increase indent" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("indent")}><IndentIncrease size={16} /></button>
+              </div>
+              <div className="word-editor-tool-group word-editor-select-group" aria-label="Paragraph spacing">
+                <select aria-label="Line spacing" defaultValue="1.15" onChange={(event) => applyWordParagraphStyle("lineHeight", event.target.value)} onFocus={rememberWordSelection}>
+                  <option value="1">Single</option><option value="1.15">1.15</option><option value="1.5">1.5</option><option value="2">Double</option>
+                </select>
+                <select aria-label="Paragraph spacing" defaultValue="0pt" onChange={(event) => applyWordParagraphStyle("marginBottom", event.target.value)} onFocus={rememberWordSelection}>
+                  <option value="0pt">No paragraph gap</option><option value="6pt">6 pt after</option><option value="12pt">12 pt after</option>
+                </select>
+              </div>
             </div>
-            <span className="word-editor-tool-divider" aria-hidden="true" />
-            <div className="word-editor-tool-group word-editor-select-group" aria-label="Text style">
-              <select aria-label="Paragraph style" defaultValue="normal" onChange={(event) => applyWordBlockFormat(event.target.value)} onFocus={rememberWordSelection}>
-                <option value="normal">Normal</option>
-                <option value="title">Title</option>
-                <option value="subtitle">Subtitle</option>
-                <option value="heading1">Heading 1</option>
-                <option value="heading2">Heading 2</option>
-                <option value="heading3">Heading 3</option>
-              </select>
-              <select aria-label="Font family" defaultValue="Arial" onChange={(event) => applyWordInlineStyle("fontFamily", event.target.value)} onFocus={rememberWordSelection}>
-                {["Arial", "Aptos", "Calibri", "Georgia", "Times New Roman", "Verdana"].map((font) => <option key={font} value={font}>{font}</option>)}
-              </select>
-              <select aria-label="Font size" defaultValue="11" onChange={(event) => applyWordInlineStyle("fontSize", `${event.target.value}pt`)} onFocus={rememberWordSelection}>
-                {[8, 9, 10, 11, 12, 14, 16, 18, 24, 36].map((size) => <option key={size} value={size}>{size} pt</option>)}
-              </select>
-            </div>
-            <div className="word-editor-tool-group" aria-label="Character formatting">
-              <button type="button" className="word-editor-tool" aria-label="Bold" title="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("bold")}><Bold size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Italic" title="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("italic")}><Italic size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Underline" title="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("underline")}><Underline size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Strikethrough" title="Strikethrough" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("strikeThrough")}><Strikethrough size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Clear formatting" title="Clear formatting" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("removeFormat")}><Eraser size={16} /></button>
-              <label className="word-editor-color" title="Text color">
-                <span>Text</span><input aria-label="Text color" type="color" defaultValue="#000000" onFocus={rememberWordSelection} onChange={(event) => applyWordInlineStyle("color", event.target.value)} />
-              </label>
-              <label className="word-editor-color" title="Text highlight">
-                <Highlighter size={14} /><input aria-label="Text highlight color" type="color" defaultValue="#fff29a" onFocus={rememberWordSelection} onChange={(event) => applyWordInlineStyle("backgroundColor", event.target.value)} />
-              </label>
-            </div>
-            <span className="word-editor-tool-divider" aria-hidden="true" />
-            <div className="word-editor-tool-group" aria-label="Paragraph alignment and lists">
-              <button type="button" className="word-editor-tool" aria-label="Align left" title="Align left" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyLeft")}><AlignLeft size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Align center" title="Align center" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyCenter")}><AlignCenter size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Align right" title="Align right" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyRight")}><AlignRight size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Justify" title="Justify" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("justifyFull")}><AlignJustify size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Bulleted list" title="Bulleted list" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("insertUnorderedList")}><List size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Numbered list" title="Numbered list" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("insertOrderedList")}><ListOrdered size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Decrease indent" title="Decrease indent" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("outdent")}><IndentDecrease size={16} /></button>
-              <button type="button" className="word-editor-tool" aria-label="Increase indent" title="Increase indent" onMouseDown={(event) => event.preventDefault()} onClick={() => applyWordCommand("indent")}><IndentIncrease size={16} /></button>
-            </div>
-            <div className="word-editor-tool-group word-editor-select-group" aria-label="Paragraph spacing">
-              <select aria-label="Line spacing" defaultValue="1.15" onChange={(event) => applyWordParagraphStyle("lineHeight", event.target.value)} onFocus={rememberWordSelection}>
-                <option value="1">Single</option><option value="1.15">1.15</option><option value="1.5">1.5</option><option value="2">Double</option>
-              </select>
-              <select aria-label="Paragraph spacing" defaultValue="0pt" onChange={(event) => applyWordParagraphStyle("marginBottom", event.target.value)} onFocus={rememberWordSelection}>
-                <option value="0pt">No paragraph gap</option><option value="6pt">6 pt after</option><option value="12pt">12 pt after</option>
-              </select>
-            </div>
+            <button type="button" className="word-editor-toolbar-toggle" aria-expanded={!wordToolbarCollapsed} aria-controls="word-editor-formatting" onMouseDown={(event) => event.preventDefault()} onClick={() => setWordToolbarCollapsed((collapsed) => !collapsed)}>
+              {wordToolbarCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+              <span>{wordToolbarCollapsed ? "Show formatting" : "Hide formatting"}</span>
+            </button>
             <button type="button" className={`word-editor-tool${findReplaceOpen ? " is-active" : ""}`} aria-label="Find and replace" title="Find and replace" onMouseDown={(event) => event.preventDefault()} onClick={() => { setFindReplaceOpen((open) => !open); setReplaceFeedback(""); }}><Search size={16} /></button>
             <span className="word-editor-status" role="status">{hasEdits ? "Unsaved changes" : "All changes saved"}</span>
             <button className="button button-green word-editor-save" onClick={() => void saveTextDocument()} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save"}</button>

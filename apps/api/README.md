@@ -630,6 +630,9 @@ After cutover, legacy personal-storage APIs and legacy device-backup APIs fail
 closed. `/vault/files` and `/vault/folders` return encrypted metadata only;
 `POST /vault/files` accepts ciphertext bytes and opaque metadata, and
 `GET /vault/files/:fileId/download` returns `application/octet-stream`.
+During migration, personal-storage reads remain available to the owner to
+prepare client-side replacements, while personal mutations, legacy public
+file-request uploads, and legacy backup operations are paused.
 For resumable new encrypted files, reserve ciphertext bytes with
 `POST /vault/uploads` (folder ID, size, encrypted metadata, nonce, key envelope,
 key version), inspect resumable progress at `GET /vault/uploads/:uploadId`,
