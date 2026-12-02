@@ -172,6 +172,40 @@ export class MailerService implements OnModuleDestroy {
     await this.deliver(to, subject, text, url, true);
   }
 
+  async sendAmbassadorApproval(
+    to: string,
+    name: string,
+    referralLink: string,
+    registrationRewardNaira: string,
+    activationRewardNaira: string,
+  ): Promise<void> {
+    const safeName = name.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || 'there';
+    const profileUrl = new URL('/settings/profile', process.env.FRONTEND_URL ?? 'http://localhost:5173');
+    const subject = 'Congratulations — your IMARA affiliate application is approved';
+    const text = [
+      `Congratulations ${safeName},`,
+      '',
+      'Your application to join the IMARA affiliate programme has been approved. Your personal referral link is ready:',
+      referralLink,
+      '',
+      'Your current rewards:',
+      `- Registration reward: ₦${registrationRewardNaira} when a referred user verifies their email, subject to review and approval.`,
+      `- First-upload reward: ₦${activationRewardNaira} when a referred user completes their first successful file upload, subject to review and approval.`,
+      '',
+      'Programme rules:',
+      '- Share your unique referral link so eligible new users are attributed to you when they register.',
+      '- Only genuine new users count. Do not refer yourself, create duplicate or fake accounts, or manipulate referral attribution.',
+      '- Registration rewards require email verification. First-upload rewards require a successful first file upload.',
+      '- IMARA may review referrals for eligibility and suspicious activity. Commissions must be approved before payout.',
+      '',
+      `You can find and copy your referral link any time in Account settings: ${profileUrl.toString()}`,
+      '',
+      'Thank you for helping more people discover IMARA.',
+      'The IMARA team',
+    ].join('\n');
+    await this.deliver(to, subject, text, profileUrl, false, true);
+  }
+
   async sendPlatformAnnouncement(to: string, title: string, body: string): Promise<void> {
     if (!this.isSmtpConfigured()) {
       throw new ServiceUnavailableException(

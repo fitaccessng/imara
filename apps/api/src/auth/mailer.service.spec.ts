@@ -74,6 +74,41 @@ describe('MailerService local console delivery', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it('sends approved ambassadors their referral link, configured rewards, and programme rules', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.EMAIL_DELIVERY = 'smtp';
+    process.env.SMTP_HOST = 'smtp-relay.brevo.com';
+    process.env.SMTP_PORT = '587';
+    process.env.SMTP_USER = 'smtp-user';
+    process.env.SMTP_PASSWORD = 'smtp-password';
+    process.env.SMTP_FROM = 'IMARA <noreply@example.com>';
+    const sendMail = jest.fn().mockResolvedValue({
+      accepted: ['person@example.com'],
+      rejected: [],
+    });
+    jest.mocked(nodemailer.createTransport).mockReturnValue({ sendMail } as never);
+
+    await mailer.sendAmbassadorApproval(
+      'person@example.com',
+      'Partner',
+      'https://www.useimara.space/register?ref=AMB123',
+      '500',
+      '2500',
+    );
+
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'person@example.com',
+      subject: 'Congratulations — your IMARA affiliate application is approved',
+      text: expect.stringContaining('https://www.useimara.space/register?ref=AMB123'),
+    }));
+    const emailText = sendMail.mock.calls[0][0].text as string;
+    expect(emailText).toContain('Registration reward: ₦500');
+    expect(emailText).toContain('First-upload reward: ₦2500');
+    expect(emailText).toContain('Do not refer yourself');
+    expect(emailText).toContain('Commissions must be approved before payout');
+    expect(emailText).toContain('http://localhost:5174/settings/profile');
+  });
+
   it('surfaces SMTP rejection of a verification recipient', async () => {
     process.env.NODE_ENV = 'production';
     process.env.EMAIL_DELIVERY = 'smtp';

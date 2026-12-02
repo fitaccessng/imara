@@ -267,9 +267,15 @@ export function AmbassadorProgramPage() {
       path: string;
       method?: "POST" | "PATCH";
       body?: Record<string, unknown>;
-    }) => apiRequest(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
-    onSuccess: async () => {
-      setNotice("The ambassador programme was updated.");
+    }) => apiRequest<{ notificationEmailSent?: boolean }>(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
+    onSuccess: async (result, variables) => {
+      const approvalReview = variables.path.startsWith("/admin/ambassador-applications/")
+        && variables.body?.decision === "APPROVED";
+      setNotice(approvalReview
+        ? result.notificationEmailSent === false
+          ? "Application approved, but the congratulations email could not be sent."
+          : "Application approved and congratulations email sent."
+        : "The ambassador programme was updated.");
       await refreshProgramData();
     },
   });

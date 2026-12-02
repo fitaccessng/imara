@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import type { PlatformAdminRequest } from '../admin/platform-admin.types';
+import { MailerService } from '../auth/mailer.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AdminPageQueryDto } from '../admin/admin.dto';
 import type {
@@ -213,7 +215,12 @@ function ambassadorView<T extends {
 
 @Injectable()
 export class AmbassadorReferralsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(AmbassadorReferralsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mailer: MailerService,
+  ) {}
 
   private config() {
     return this.prisma.ambassadorProgramConfig.upsert({
@@ -260,6 +267,8 @@ export class AmbassadorReferralsService {
           referralCode: true,
           status: true,
           linkEnabled: true,
+          registrationRateNaira: true,
+          activationRateNaira: true,
         },
       }),
       this.prisma.user.findUnique({
@@ -273,6 +282,8 @@ export class AmbassadorReferralsService {
       ambassador: ambassador
         ? {
           ...ambassador,
+          registrationRateNaira: amount(ambassador.registrationRateNaira),
+          activationRateNaira: amount(ambassador.activationRateNaira),
           referralLink: ambassador.linkEnabled
             ? config.linkTemplate.replaceAll('{code}', encodeURIComponent(ambassador.referralCode))
             : null,
@@ -411,7 +422,7 @@ export class AmbassadorReferralsService {
     dto: ReviewAmbassadorApplicationDto,
     request: PlatformAdminRequest,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    const { application, approvalEmail } = await this.prisma.$transaction(async (tx) => {
       const current = await tx.ambassadorApplication.findUnique({
         where: { id },
         include: {
@@ -427,7 +438,24 @@ export class AmbassadorReferralsService {
       }
 
       let ambassadorId: string | null = null;
+      let approvalEmail: {
+        to: string;
+        name: string;
+        referralLink: string;
+        registrationRewardNaira: string;
+        activationRewardNaira: string;
+      } | null = null;
       if (dto.decision === 'APPROVED') {
+        const config = await tx.ambassadorProgramConfig.upsert({
+          where: { id: 'default' },
+          create: { id: 'default' },
+          update: {},
+          select: {
+            linkTemplate: true,
+            registrationRateNaira: true,
+            activationRateNaira: true,
+          },
+        });
         const existingByEmail = await tx.ambassador.findUnique({
           where: { email: current.applicant.email },
           select: { id: true, userId: true },
@@ -435,21 +463,25 @@ export class AmbassadorReferralsService {
         if (existingByEmail?.userId && existingByEmail.userId !== current.applicantId) {
           throw new ConflictException('This email is already linked to another ambassador account');
         }
+        let approvedAmbassador: {
+          id: string;
+          referralCode: string;
+          registrationRateNaira: bigint;
+          activationRateNaira: bigint;
+        };
         if (existingByEmail) {
-          const linked = await tx.ambassador.update({
+          approvedAmbassador = await tx.ambassador.update({
             where: { id: existingByEmail.id },
             data: { userId: current.applicantId, status: AmbassadorStatus.ACTIVE, linkEnabled: true },
-            select: { id: true },
+            select: {
+              id: true,
+              referralCode: true,
+              registrationRateNaira: true,
+              activationRateNaira: true,
+            },
           });
-          ambassadorId = linked.id;
         } else {
-          const config = await tx.ambassadorProgramConfig.upsert({
-            where: { id: 'default' },
-            create: { id: 'default' },
-            update: {},
-            select: { registrationRateNaira: true, activationRateNaira: true },
-          });
-          const ambassador = await tx.ambassador.create({
+          approvedAmbassador = await tx.ambassador.create({
             data: {
               userId: current.applicantId,
               name: current.applicant.name,
@@ -458,10 +490,25 @@ export class AmbassadorReferralsService {
               registrationRateNaira: config.registrationRateNaira,
               activationRateNaira: config.activationRateNaira,
             },
-            select: { id: true },
+            select: {
+              id: true,
+              referralCode: true,
+              registrationRateNaira: true,
+              activationRateNaira: true,
+            },
           });
-          ambassadorId = ambassador.id;
         }
+        ambassadorId = approvedAmbassador.id;
+        approvalEmail = {
+          to: current.applicant.email,
+          name: current.applicant.name,
+          referralLink: config.linkTemplate.replaceAll(
+            '{code}',
+            encodeURIComponent(approvedAmbassador.referralCode),
+          ),
+          registrationRewardNaira: amount(approvedAmbassador.registrationRateNaira),
+          activationRewardNaira: amount(approvedAmbassador.activationRateNaira),
+        };
       }
 
       const updated = await tx.ambassadorApplication.updateMany({
@@ -488,8 +535,24 @@ export class AmbassadorReferralsService {
         ambassadorId,
         note: dto.note?.trim() || null,
       });
-      return application;
+      return { application, approvalEmail };
     });
+    if (!approvalEmail) return application;
+
+    let notificationEmailSent = false;
+    try {
+      await this.mailer.sendAmbassadorApproval(
+        approvalEmail.to,
+        approvalEmail.name,
+        approvalEmail.referralLink,
+        approvalEmail.registrationRewardNaira,
+        approvalEmail.activationRewardNaira,
+      );
+      notificationEmailSent = true;
+    } catch {
+      this.logger.error('Affiliate approval was recorded, but the congratulations email could not be sent.');
+    }
+    return { ...application, notificationEmailSent };
   }
 
   async updateProgram(dto: UpdateAmbassadorProgramDto, request: PlatformAdminRequest) {

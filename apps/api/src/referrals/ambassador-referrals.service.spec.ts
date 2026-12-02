@@ -4,6 +4,9 @@ jest.mock('@nestjs/common', () => {
     BadRequestException: MockHttpException,
     ConflictException: MockHttpException,
     Injectable: () => (target: unknown) => target,
+    Logger: class {
+      error = jest.fn();
+    },
     NotFoundException: MockHttpException,
     ServiceUnavailableException: MockHttpException,
   };
@@ -181,7 +184,7 @@ describe('ambassador referral attribution and commission ledger', () => {
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new AmbassadorReferralsService(prisma as never);
+    const service = new AmbassadorReferralsService(prisma as never, { sendAmbassadorApproval: jest.fn() } as never);
     const request = {
       platformAdmin: { id: 'admin-id' },
       ip: '192.0.2.1',
@@ -227,7 +230,7 @@ describe('ambassador referral attribution and commission ledger', () => {
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new AmbassadorReferralsService(prisma as never);
+    const service = new AmbassadorReferralsService(prisma as never, { sendAmbassadorApproval: jest.fn() } as never);
     const request = {
       platformAdmin: { id: 'admin-id' },
       ip: '192.0.2.1',
@@ -273,7 +276,7 @@ describe('ambassador referral attribution and commission ledger', () => {
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new AmbassadorReferralsService(prisma as never);
+    const service = new AmbassadorReferralsService(prisma as never, { sendAmbassadorApproval: jest.fn() } as never);
     const request = {
       platformAdmin: { id: 'admin-id' },
       ip: '192.0.2.1',
@@ -290,7 +293,7 @@ describe('ambassador referral attribution and commission ledger', () => {
 
   it('requires an explicit transfer confirmation before paying out', async () => {
     const transaction = jest.fn();
-    const service = new AmbassadorReferralsService({ $transaction: transaction } as never);
+    const service = new AmbassadorReferralsService({ $transaction: transaction } as never, { sendAmbassadorApproval: jest.fn() } as never);
 
     await expect(service.confirmPayout('payout-id', {
       confirmed: false,
@@ -326,7 +329,7 @@ describe('ambassador referral attribution and commission ledger', () => {
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new AmbassadorReferralsService(prisma as never);
+    const service = new AmbassadorReferralsService(prisma as never, { sendAmbassadorApproval: jest.fn() } as never);
 
     await expect(service.submitApplication('applicant-id', {
       message: '  My audience\u0000 is interested.  ',
@@ -371,7 +374,7 @@ describe('ambassador referral attribution and commission ledger', () => {
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new AmbassadorReferralsService(prisma as never);
+    const service = new AmbassadorReferralsService(prisma as never, { sendAmbassadorApproval: jest.fn() } as never);
 
     await expect(service.submitApplication('applicant-id', {}, {
       get: () => 'test-agent',
@@ -379,5 +382,127 @@ describe('ambassador referral attribution and commission ledger', () => {
 
     expect(create).not.toHaveBeenCalled();
     expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('creates an approved ambassador, then sends their link and current reward rates', async () => {
+    const application = {
+      id: 'application-id',
+      applicantId: 'applicant-id',
+      status: 'APPROVED',
+      applicant: { id: 'applicant-id', name: 'Partner', email: 'partner@example.com' },
+    };
+    const approvedApplication = {
+      ...application,
+      ambassador: { id: 'ambassador-id', referralCode: 'AMB123ABC', status: 'ACTIVE' },
+    };
+    const ambassadorCreate = jest.fn().mockResolvedValue({
+      id: 'ambassador-id',
+      referralCode: 'AMB123ABC',
+      registrationRateNaira: 500n,
+      activationRateNaira: 2500n,
+    });
+    const mailer = { sendAmbassadorApproval: jest.fn().mockResolvedValue(undefined) };
+    const tx = {
+      ambassadorApplication: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...application,
+          status: 'PENDING',
+          applicant: { ...application.applicant, emailVerifiedAt: new Date() },
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(approvedApplication),
+      },
+      ambassadorProgramConfig: {
+        upsert: jest.fn().mockResolvedValue({
+          linkTemplate: 'https://www.useimara.space/register?ref={code}',
+          registrationRateNaira: 500n,
+          activationRateNaira: 2500n,
+        }),
+      },
+      ambassador: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: ambassadorCreate,
+      },
+      platformAdminAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    const service = new AmbassadorReferralsService(prisma as never, mailer as never);
+
+    await expect(service.reviewApplication('application-id', { decision: 'APPROVED' }, {
+      platformAdmin: { id: 'admin-id' },
+      ip: '192.0.2.1',
+      get: () => 'test-agent',
+    } as never)).resolves.toMatchObject({
+      status: 'APPROVED',
+      notificationEmailSent: true,
+    });
+
+    expect(ambassadorCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        registrationRateNaira: 500n,
+        activationRateNaira: 2500n,
+      }),
+    }));
+    expect(mailer.sendAmbassadorApproval).toHaveBeenCalledWith(
+      'partner@example.com',
+      'Partner',
+      'https://www.useimara.space/register?ref=AMB123ABC',
+      '500',
+      '2500',
+    );
+  });
+
+  it('keeps approval successful and reports when the congratulations email fails', async () => {
+    const application = {
+      id: 'application-id',
+      applicantId: 'applicant-id',
+      status: 'APPROVED',
+      applicant: { id: 'applicant-id', name: 'Partner', email: 'partner@example.com' },
+    };
+    const mailer = { sendAmbassadorApproval: jest.fn().mockRejectedValue(new Error('SMTP failed')) };
+    const tx = {
+      ambassadorApplication: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...application,
+          status: 'PENDING',
+          applicant: { ...application.applicant, emailVerifiedAt: new Date() },
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(application),
+      },
+      ambassadorProgramConfig: {
+        upsert: jest.fn().mockResolvedValue({
+          linkTemplate: 'https://www.useimara.space/register?ref={code}',
+          registrationRateNaira: 500n,
+          activationRateNaira: 2500n,
+        }),
+      },
+      ambassador: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 'ambassador-id',
+          referralCode: 'AMB123ABC',
+          registrationRateNaira: 500n,
+          activationRateNaira: 2500n,
+        }),
+      },
+      platformAdminAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    const service = new AmbassadorReferralsService(prisma as never, mailer as never);
+
+    await expect(service.reviewApplication('application-id', { decision: 'APPROVED' }, {
+      platformAdmin: { id: 'admin-id' },
+      ip: '192.0.2.1',
+      get: () => 'test-agent',
+    } as never)).resolves.toMatchObject({
+      status: 'APPROVED',
+      notificationEmailSent: false,
+    });
+    expect(tx.ambassadorApplication.updateMany).toHaveBeenCalled();
   });
 });

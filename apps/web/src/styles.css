@@ -2007,6 +2007,21 @@ input, select, textarea { max-width: 100%; }
 .ambassador-application-error { grid-column: 1 / -1; margin: 0; color: #a53e39; font-size: 10px; line-height: 1.5; }
 .ambassador-application-back { justify-self: start; border: 0; background: transparent; padding: 2px 0; color: #6c817f; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
 .ambassador-resubmit-button { margin-top: 10px; }
+.ambassador-account-referral { display: grid; gap: 7px; }
+.ambassador-account-referral > label, .ambassador-approved-link > label { color: #63806b; font-size: 8px; font-weight: 850; letter-spacing: .12em; }
+.ambassador-approved-dialog { width: min(100%, 560px); background: radial-gradient(ellipse at 100% 0, #e4f7e7 0, transparent 44%), linear-gradient(145deg, #fff 0%, #fbfdf9 100%); }
+.ambassador-approved-mark { display: grid; width: 58px; height: 58px; place-items: center; border: 1px solid #d6ebd9; border-radius: 18px; background: linear-gradient(145deg, #f2faf3, #e4f5e6); color: #218d40; box-shadow: 0 8px 20px #208b3b14; }
+.ambassador-approved-dialog .referral-promo-message { margin: 0; }
+.ambassador-approved-link { display: grid; gap: 8px; border: 1px solid #dfece2; border-radius: 12px; background: rgba(255,255,255,.82); padding: 13px; }
+.ambassador-approved-rewards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.ambassador-approved-rewards > span { display: grid; gap: 4px; border: 1px solid #e6ece5; border-radius: 10px; background: #fff; padding: 11px 12px; }
+.ambassador-approved-rewards strong { color: #173d2b; font-size: 15px; }
+.ambassador-approved-rewards small { color: #74867a; font-size: 9px; line-height: 1.5; }
+.ambassador-approved-rules { display: grid; gap: 8px; border-top: 1px solid #e6ece5; padding-top: 12px; }
+.ambassador-approved-rules > strong { color: #294d38; font-size: 10px; }
+.ambassador-approved-rules ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: #63766b; font-size: 9px; line-height: 1.55; }
+.ambassador-approved-continue { min-height: 43px; border: 1px solid #176f31; border-radius: 9px; background: #218d40; color: #fff; font-size: 11px; font-weight: 750; transition: background .16s ease, transform .16s ease; }
+.ambassador-approved-continue:hover { transform: translateY(-1px); background: #176f31; }
 .ambassador-applications-table { min-width: 720px; }
 .ambassador-applications-table td { vertical-align: top; }
 .ambassador-applications-table td > small { display: block; margin-top: 4px; }
@@ -2059,6 +2074,7 @@ input, select, textarea { max-width: 100%; }
   .referral-settings-error button { grid-column: 2; justify-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ambassador-approved-rewards { grid-template-columns: minmax(0, 1fr); }
   .referral-promo-backdrop, .referral-promo-dialog { animation: none; }
 }
 .role-policy-note, .workspace-role-footer { display: flex; align-items: center; gap: 10px; border: 1px solid #e2e7dc; background: #f3f5eb; padding: 12px 15px; color: #628069; }

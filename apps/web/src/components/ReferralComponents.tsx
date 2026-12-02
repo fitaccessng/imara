@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, BriefcaseBusiness, Check, Clock3, Copy, Gift, Send, Users, X } from "lucide-react";
+import { BadgeCheck, BriefcaseBusiness, Check, Clock3, Copy, Gift, PartyPopper, Send, Users, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../lib/api";
 
@@ -42,6 +42,8 @@ interface AmbassadorAccountStatus {
     status: "ACTIVE" | "SUSPENDED";
     linkEnabled: boolean;
     referralLink: string | null;
+    registrationRateNaira: string;
+    activationRateNaira: string;
   } | null;
   personalReferralCode: string | null;
 }
@@ -83,6 +85,13 @@ function CopyReferralLink({ link, compact = false, inputId }: { link: string; co
       {copied && <p className="referral-copy-success" role="status">Referral link copied to clipboard.</p>}
     </div>
   );
+}
+
+function formatNaira(value: string) {
+  const amount = Number(value);
+  return Number.isFinite(amount)
+    ? new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(amount)
+    : `₦${value}`;
 }
 
 export function ReferralSettingsCard() {
@@ -154,7 +163,7 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
   const ambassadorStatus = useQuery({
     queryKey: ["ambassador-account"],
     queryFn: () => apiRequest<AmbassadorAccountStatus>("/referrals/ambassador/me"),
-    enabled: ambassadorPromotion.data?.enabled === true,
+    refetchInterval: (query) => query.state.data?.application?.status === "PENDING" ? 30_000 : false,
     staleTime: 60_000,
   });
   const referral = useReferralSummary(promotion.data?.enabled === true);
@@ -164,6 +173,14 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
   const [dismissalLoaded, setDismissalLoaded] = useState(false);
   const [applicationOpen, setApplicationOpen] = useState(false);
   const [applicationMessage, setApplicationMessage] = useState("");
+  const [approvalCheckedKey, setApprovalCheckedKey] = useState<string | null>(null);
+  const [approvalDismissedKey, setApprovalDismissedKey] = useState<string | null>(null);
+  const approvedApplication = ambassadorStatus.data?.application?.status === "APPROVED"
+    ? ambassadorStatus.data.application
+    : null;
+  const approvalDismissalKey = approvedApplication
+    ? `imara-ambassador-approved-dismissed:${userId}:${approvedApplication.id}:${approvedApplication.reviewedAt ?? ""}`
+    : null;
   const dismiss = useCallback(() => {
     setDismissed(true);
     try {
@@ -172,6 +189,31 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
       // The dialog still closes for this visit if storage is unavailable.
     }
   }, [dismissalKey]);
+  const dismissApproval = useCallback(() => {
+    if (!approvalDismissalKey) return;
+    setApprovalDismissedKey(approvalDismissalKey);
+    try {
+      window.localStorage.setItem(approvalDismissalKey, "true");
+    } catch {
+      // The dialog still closes for this visit if storage is unavailable.
+    }
+  }, [approvalDismissalKey]);
+
+  useEffect(() => {
+    if (!approvalDismissalKey) {
+      setApprovalCheckedKey(null);
+      setApprovalDismissedKey(null);
+      return;
+    }
+    let alreadyDismissed = false;
+    try {
+      alreadyDismissed = window.localStorage.getItem(approvalDismissalKey) === "true";
+    } catch {
+      alreadyDismissed = false;
+    }
+    setApprovalDismissedKey(alreadyDismissed ? approvalDismissalKey : null);
+    setApprovalCheckedKey(approvalDismissalKey);
+  }, [approvalDismissalKey]);
 
   useEffect(() => {
     if ((!promotion.isSuccess && !promotion.isError) || (!ambassadorPromotion.isSuccess && !ambassadorPromotion.isError) || !userId) return;
@@ -192,9 +234,25 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [dismiss, dismissalLoaded, dismissed]);
 
+  useEffect(() => {
+    if (
+      suppressed
+      || !approvalDismissalKey
+      || approvalCheckedKey !== approvalDismissalKey
+      || approvalDismissedKey === approvalDismissalKey
+    ) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismissApproval();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [approvalCheckedKey, approvalDismissalKey, approvalDismissedKey, dismissApproval, suppressed]);
+
   const referralLink = promotion.data?.enabled ? referral.data?.referralLink : null;
   const showReferralCampaign = Boolean(promotion.data?.enabled && referralLink);
-  const showAmbassadorCampaign = Boolean(ambassadorPromotion.data?.enabled);
+  const showAmbassadorCampaign = Boolean(
+    ambassadorPromotion.data?.enabled && ambassadorStatus.data?.application?.status !== "APPROVED",
+  );
   const ambassadorApplication = ambassadorStatus.data?.application;
   const ambassadorStatusReady = !showAmbassadorCampaign || ambassadorStatus.isSuccess || ambassadorStatus.isError;
   const applicationPending = ambassadorApplication?.status === "PENDING";
@@ -210,6 +268,51 @@ export function ReferralPromotionModal({ userId, suppressed = false }: { userId:
       await queryClient.invalidateQueries({ queryKey: ["ambassador-account"] });
     },
   });
+
+  const approvedAmbassador = ambassadorStatus.data?.ambassador;
+  const showApprovalCelebration = Boolean(
+    !suppressed
+    && approvalDismissalKey
+    && approvalCheckedKey === approvalDismissalKey
+    && approvalDismissedKey !== approvalDismissalKey,
+  );
+  if (showApprovalCelebration && approvedApplication) {
+    return (
+      <div className="referral-promo-backdrop ambassador-approved-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) dismissApproval(); }}>
+        <section className="referral-promo-dialog ambassador-approved-dialog" role="dialog" aria-modal="true" aria-labelledby="ambassador-approved-title">
+          <button className="referral-promo-close" type="button" aria-label="Close congratulations dialog" onClick={dismissApproval}><X size={19} /></button>
+          <div className="ambassador-approved-mark" aria-hidden="true"><PartyPopper size={25} /></div>
+          <span className="referral-kicker">IMARA AFFILIATE PROGRAMME</span>
+          <h2 id="ambassador-approved-title">Congratulations{approvedAmbassador?.name ? `, ${approvedAmbassador.name}` : ""}!</h2>
+          <p className="referral-promo-message">Your application is approved. Your affiliate profile is ready, and you can start sharing your personal referral link.</p>
+          {approvedAmbassador?.referralLink ? (
+            <div className="ambassador-approved-link">
+              <label htmlFor="approved-ambassador-referral-link">YOUR PERSONAL REFERRAL LINK</label>
+              <CopyReferralLink link={approvedAmbassador.referralLink} inputId="approved-ambassador-referral-link" />
+            </div>
+          ) : (
+            <p className="ambassador-application-error" role="status">Your profile is approved, but the referral link is currently unavailable. Please contact IMARA support.</p>
+          )}
+          {approvedAmbassador && (
+            <div className="ambassador-approved-rewards">
+              <span><strong>{formatNaira(approvedAmbassador.registrationRateNaira)}</strong><small>when a referred user verifies their email</small></span>
+              <span><strong>{formatNaira(approvedAmbassador.activationRateNaira)}</strong><small>after their first successful file upload</small></span>
+            </div>
+          )}
+          <div className="ambassador-approved-rules">
+            <strong>Partner rules</strong>
+            <ul>
+              <li>Share your unique link to attribute eligible new signups.</li>
+              <li>Only genuine new users count; no self-referrals, duplicate accounts, or manipulated attribution.</li>
+              <li>Registration rewards require email verification; activation rewards require a first successful upload.</li>
+              <li>Referrals are reviewed for eligibility, and commissions must be approved before payout.</li>
+            </ul>
+          </div>
+          <button className="ambassador-approved-continue" type="button" onClick={dismissApproval}>Let’s get started</button>
+        </section>
+      </div>
+    );
+  }
 
   if (
     suppressed
@@ -349,7 +452,10 @@ export function AmbassadorAccountCard() {
         ) : ambassador.referralLink ? (
           <>
             <p>Your ambassador profile is active. Share this link with your community to introduce them to IMARA.</p>
-            <CopyReferralLink link={ambassador.referralLink} />
+            <div className="ambassador-account-referral">
+              <label htmlFor="account-ambassador-referral-link">YOUR PERSONAL AFFILIATE LINK</label>
+              <CopyReferralLink link={ambassador.referralLink} inputId="account-ambassador-referral-link" />
+            </div>
           </>
         ) : <p>Your ambassador referral link is currently disabled. Contact the IMARA team for details.</p>
       ) : application?.status === "PENDING" ? (
