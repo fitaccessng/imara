@@ -9,7 +9,7 @@ import type { ViewableFile } from "./FileViewerModal";
 import { colorHex, halfPointSize } from "./wordFormatting";
 
 interface OfficePreviewEditorProps {
-  file: Pick<ViewableFile, "name" | "mimeType">;
+  file: Pick<ViewableFile, "name" | "mimeType" | "initialContentDraft">;
   blob: Blob;
   saveUrl: string;
   canEdit: boolean;
@@ -548,7 +548,9 @@ function displayCell(cell: SpreadsheetCell | undefined, raw = false): string {
 export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadBytes, onSaved, onDirtyChange, onSave }: OfficePreviewEditorProps) {
   const [preview, setPreview] = useState<OfficePreviewData | null>(null);
   const [activeSheet, setActiveSheet] = useState("");
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() =>
+    Boolean(file.initialContentDraft && file.name.toLowerCase().endsWith(".docx"))
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [annotation, setAnnotation] = useState("");
@@ -565,11 +567,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   const [hasEdits, setHasEdits] = useState(false);
   const [changedCells, setChangedCells] = useState<string[]>([]);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
-  const [wordToolbarCollapsed, setWordToolbarCollapsed] = useState(() =>
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(max-width: 620px)").matches
-  );
+  const [wordToolbarCollapsed, setWordToolbarCollapsed] = useState(true);
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [replaceFeedback, setReplaceFeedback] = useState("");

@@ -17,6 +17,8 @@ export function DocxPagePreview({ blob }: { blob: Blob }) {
 
   useEffect(() => {
     let active = true;
+    let resizeObserver: ResizeObserver | null = null;
+    let resizeFallback: (() => void) | null = null;
     const styles = stylesRef.current;
     const pages = pagesRef.current;
     if (!styles || !pages) return;
@@ -28,7 +30,25 @@ export function DocxPagePreview({ blob }: { blob: Blob }) {
     void import("docx-preview")
       .then(({ renderAsync }) => renderAsync(blob, pages, styles, RENDER_OPTIONS))
       .then(() => {
-        if (active) setRendering(false);
+        if (!active) return;
+        const wrapper = pages.querySelector<HTMLElement>(".imara-docx-wrapper");
+        const renderedPages = Array.from(pages.querySelectorAll<HTMLElement>("section.imara-docx"));
+        const pageWidth = Math.max(...renderedPages.map((page) => page.offsetWidth), 0);
+        const fitPages = () => {
+          const availableWidth = pages.clientWidth - 48;
+          if (!wrapper || pageWidth <= 0 || availableWidth <= 0) return;
+          wrapper.style.zoom = String(Math.min(1, availableWidth / pageWidth));
+        };
+
+        if (typeof ResizeObserver !== "undefined") {
+          resizeObserver = new ResizeObserver(fitPages);
+          resizeObserver.observe(pages);
+        } else {
+          window.addEventListener("resize", fitPages);
+          resizeFallback = fitPages;
+        }
+        fitPages();
+        setRendering(false);
       })
       .catch((reason: unknown) => {
         if (active) {
@@ -39,6 +59,8 @@ export function DocxPagePreview({ blob }: { blob: Blob }) {
 
     return () => {
       active = false;
+      resizeObserver?.disconnect();
+      if (resizeFallback) window.removeEventListener("resize", resizeFallback);
       styles.replaceChildren();
       pages.replaceChildren();
     };
