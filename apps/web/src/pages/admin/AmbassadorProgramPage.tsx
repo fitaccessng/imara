@@ -221,6 +221,22 @@ export function AmbassadorProgramPage() {
       await refreshProgramData();
     },
   });
+  const programVisibilityMutation = useMutation({
+    mutationFn: (active: boolean) =>
+      apiRequest<AmbassadorProgram>("/admin/ambassador-program", {
+        method: "PATCH",
+        body: JSON.stringify({ active }),
+      }),
+    onSuccess: async (program) => {
+      setProgramValues((current) => ({
+        ...current,
+        active: program.active,
+        updatedAt: program.updatedAt,
+      }));
+      setNotice(`Affiliate signup pop-up ${program.active ? "published" : "taken down"}.`);
+      await queryClient.invalidateQueries({ queryKey: ["ambassador-promotion"] });
+    },
+  });
   const profileMutation = useMutation({
     mutationFn: async () => {
       const body = {
@@ -346,9 +362,28 @@ export function AmbassadorProgramPage() {
           <h2>Turn trusted voices into measurable growth.</h2>
           <p>Registrations are attributed once at signup. An activation is recorded only after the API finalises a successful file upload.</p>
         </div>
-        <div className={`ambassador-live-state ${programValues.active ? "is-live" : ""}`}>
-          <span />
-          {programValues.active ? "Signup pop-up live" : "Signup pop-up hidden"}
+        <div className="ambassador-hero-actions">
+          <div className={`ambassador-live-state ${programValues.active ? "is-live" : ""}`}>
+            <span />
+            {programValues.active ? "Signup pop-up live" : "Signup pop-up hidden"}
+          </div>
+          <button
+            className={`admin-button ${programValues.active ? "admin-button-secondary" : "admin-button-primary"}`}
+            type="button"
+            disabled={programVisibilityMutation.isPending || programQuery.isPending}
+            onClick={() => programVisibilityMutation.mutate(!programValues.active)}
+          >
+            {programVisibilityMutation.isPending
+              ? "Updating…"
+              : programValues.active ? "Take down pop-up" : "Publish signup pop-up"}
+          </button>
+          {programVisibilityMutation.isError && (
+            <p className="admin-form-error" role="alert">
+              {programVisibilityMutation.error instanceof Error
+                ? programVisibilityMutation.error.message
+                : "The pop-up visibility could not be updated."}
+            </p>
+          )}
         </div>
       </section>
 
