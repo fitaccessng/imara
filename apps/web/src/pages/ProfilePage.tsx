@@ -43,7 +43,7 @@ const passwordSchema = z
       .max(128, "Use 128 characters or fewer."),
     newPassword: z
       .string()
-      .min(12, "Use at least 12 characters.")
+      .min(8, "Use at least 8 characters.")
       .max(128, "Use 128 characters or fewer."),
     confirmPassword: z.string(),
   })
@@ -499,7 +499,7 @@ export function ProfilePage() {
                       Password security
                     </p>
                     <p className="mt-1 text-xs leading-5 text-[#8291A1]">
-                      Use at least 12 characters. A combination of letters,
+                      Use at least 8 characters. A combination of letters,
                       numbers and symbols is recommended.
                     </p>
                   </div>

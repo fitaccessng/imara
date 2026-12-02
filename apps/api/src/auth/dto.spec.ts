@@ -1,5 +1,12 @@
 import { validate } from 'class-validator';
-import { GoogleSignInDto, LoginDto, RegisterDto } from './dto';
+import {
+  ChangePasswordDto,
+  GoogleSignInDto,
+  LoginDto,
+  RegisterDto,
+  ResetPasswordCodeDto,
+  ResetPasswordDto,
+} from './dto';
 
 function registration(password: string): RegisterDto {
   return Object.assign(new RegisterDto(), {
@@ -11,17 +18,46 @@ function registration(password: string): RegisterDto {
 
 describe('registration password validation', () => {
   it.each([
-    ['Abc1!x', true],
-    ['Abc1!xy', true],
+    ['Abc1!xy', false],
+    ['Abc1!xyz', true],
     ['abc1!x', false],
     ['ABC1!X', false],
     ['Abcdef!', false],
-    ['Abc1xy', false],
+    ['Abc1!x', false],
     ['Ab1!', false],
   ])('validates %s as %s', async (password, valid) => {
     const errors = await validate(registration(password));
     const passwordErrors = errors.filter((error) => error.property === 'password');
     expect(passwordErrors.length === 0).toBe(valid);
+  });
+
+  it.each([
+    ['Abc1!xy', false],
+    ['Abc1!xyz', true],
+  ])('requires at least eight characters for password reset and change (%s)', async (password, valid) => {
+    const reset = Object.assign(new ResetPasswordDto(), {
+      token: 'a'.repeat(32),
+      password,
+    });
+    const resetByCode = Object.assign(new ResetPasswordCodeDto(), {
+      email: 'person@example.com',
+      code: '123456',
+      password,
+    });
+    const change = Object.assign(new ChangePasswordDto(), {
+      currentPassword: 'current',
+      newPassword: password,
+    });
+
+    const passwordErrors = await Promise.all([
+      validate(reset),
+      validate(resetByCode),
+      validate(change),
+    ]);
+
+    for (const errors of passwordErrors) {
+      expect(errors.some(error => ['password', 'newPassword'].includes(error.property))).toBe(!valid);
+    }
   });
 
   describe('Google sign-in DTO validation', () => {

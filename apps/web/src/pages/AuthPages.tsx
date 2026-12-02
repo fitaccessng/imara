@@ -55,7 +55,7 @@ const authSchema = z.object({
     .max(128, "Use 128 characters or fewer."),
 });
 
-const signupPasswordPattern = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{6,}$/;
+const signupPasswordPattern = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
 
 const emailSchema = z.object({
   email: z.string().trim().email("Enter a valid email address."),
@@ -67,7 +67,7 @@ const resetSchema = z
   .object({
     password: z
       .string()
-      .min(12, "Use at least 12 characters.")
+      .min(8, "Use at least 8 characters.")
       .max(128, "Use 128 characters or fewer."),
     confirmPassword: z.string(),
   })
@@ -384,7 +384,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["password"],
-        message: "Use at least 6 characters, including uppercase and lowercase letters, a number, and a special character.",
+        message: "Use at least 8 characters, including uppercase and lowercase letters, a number, and a special character.",
       });
     }
 
@@ -726,7 +726,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                 isLogin ? "current-password" : "new-password"
               }
               placeholder={
-                isLogin ? "Enter your password" : "At least 6 characters"
+                isLogin ? "Enter your password" : "At least 8 characters"
               }
               {...register("password")}
             />
@@ -746,7 +746,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
           </div>
           {!isLogin && (
             <p className="mt-2 text-xs leading-5 text-[#718096]">
-              Use at least 6 characters, with uppercase and lowercase letters, a number, and a special character.
+              Use at least 8 characters, with uppercase and lowercase letters, a number, and a special character.
             </p>
           )}
         </Field>
@@ -1078,7 +1078,7 @@ export function ResetPasswordPage() {
                   className={`${inputClass} pr-12`}
                   type={showPassword ? "text" : "password"}
                   autoComplete="new-password"
-                  placeholder="At least 12 characters"
+                  placeholder="At least 8 characters"
                   {...register("password")}
                 />
 

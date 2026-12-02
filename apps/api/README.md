@@ -406,11 +406,12 @@ overrun. This is not a substitute for provider-side lifecycle rules or monitorin
 ## API contract
 
 JSON request bodies are validated; unknown fields are rejected. Passwords require
-12–128 characters. Email addresses are lowercased before lookup. Authentication
-uses an opaque server-side session in an HttpOnly cookie; the raw session value is
-never stored in PostgreSQL. Logout, password reset, and password change revoke
-sessions. Sensitive auth endpoints are rate-limited (global default 100/minute, with
-stricter per-route limits).
+8–128 characters; registration additionally requires uppercase and lowercase
+letters, a number, and a special character. Email addresses are lowercased before
+lookup. Authentication uses an opaque server-side session in an HttpOnly cookie;
+the raw session value is never stored in PostgreSQL. Logout, password reset, and
+password change revoke sessions. Sensitive auth endpoints are rate-limited (global
+default 100/minute, with stricter per-route limits).
 
 | Method | Route | Request / response |
 |---|---|---|
