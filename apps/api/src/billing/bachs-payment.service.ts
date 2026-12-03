@@ -134,6 +134,7 @@ export class BachsPaymentService {
       },
     });
     const successUrl = new URL('/billing/payment-status', frontend);
+    successUrl.searchParams.set('payment_attempt_id', attempt.id);
     const cancelUrl = new URL('/billing/checkout', frontend);
     cancelUrl.searchParams.set('plan', plan);
     cancelUrl.searchParams.set('cancelled', '1');
@@ -218,6 +219,48 @@ export class BachsPaymentService {
       await this.verifyPendingCheckout(attempt);
       attempt = await this.prisma.paymentAttempt.findFirst({
         where: { userId, checkoutId },
+        select: {
+          id: true,
+          userId: true,
+          checkoutId: true,
+          plan: true,
+          amountMinor: true,
+          currency: true,
+          status: true,
+          createdAt: true,
+          paidAt: true,
+          periodEnd: true,
+        },
+      });
+      if (!attempt) throw new NotFoundException('Payment not found');
+    }
+    return {
+      ...attempt,
+      amountMinor: attempt.amountMinor.toString(),
+    };
+  }
+
+  async getPaymentByAttemptId(userId: string, attemptId: string) {
+    let attempt = await this.prisma.paymentAttempt.findFirst({
+      where: { id: attemptId, userId },
+      select: {
+        id: true,
+        userId: true,
+        checkoutId: true,
+        plan: true,
+        amountMinor: true,
+        currency: true,
+        status: true,
+        createdAt: true,
+        paidAt: true,
+        periodEnd: true,
+      },
+    });
+    if (!attempt) throw new NotFoundException('Payment not found');
+    if (attempt.status === PaymentAttemptStatus.PENDING) {
+      await this.verifyPendingCheckout(attempt);
+      attempt = await this.prisma.paymentAttempt.findFirst({
+        where: { id: attemptId, userId },
         select: {
           id: true,
           userId: true,
@@ -382,6 +425,12 @@ export class BachsPaymentService {
       && isRecord(charge)
       && (charge.status === 'succeeded' || charge.status === 'SUCCEEDED');
     if (!paid) {
+      if (checkout.status === 'expired') {
+        await this.prisma.paymentAttempt.updateMany({
+          where: { id: attempt.id, status: PaymentAttemptStatus.PENDING },
+          data: { status: PaymentAttemptStatus.EXPIRED },
+        });
+      }
       return {
         status: checkout.status === 'expired'
           ? 'EXPIRED'

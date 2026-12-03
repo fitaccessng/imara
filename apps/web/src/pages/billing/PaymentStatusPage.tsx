@@ -13,10 +13,16 @@ type PaymentStatus = {
 export function PaymentStatusPage() {
   const [params] = useSearchParams();
   const checkoutId = params.get("checkout_id");
+  const paymentAttemptId = params.get("payment_attempt_id");
+  const paymentReference = checkoutId ?? paymentAttemptId;
   const paymentQuery = useQuery({
-    queryKey: ["payment-status", checkoutId],
-    queryFn: () => apiRequest<PaymentStatus>(`/billing/payments/${encodeURIComponent(checkoutId ?? "")}`),
-    enabled: Boolean(checkoutId),
+    queryKey: ["payment-status", paymentReference],
+    queryFn: () => apiRequest<PaymentStatus>(
+      checkoutId
+        ? `/billing/payments/${encodeURIComponent(checkoutId)}`
+        : `/billing/payments/attempt/${encodeURIComponent(paymentAttemptId ?? "")}`,
+    ),
+    enabled: Boolean(paymentReference),
     refetchInterval: (query) => query.state.data?.status === "PENDING" ? 2_000 : false,
   });
   const payment = paymentQuery.data;
@@ -24,7 +30,7 @@ export function PaymentStatusPage() {
   return (
     <PageShell eyebrow="Payment status" title="Your plan payment" description="We confirm plan access directly with Bachs.">
       <section className="mx-auto max-w-xl rounded-2xl border border-[#E5EAF0] bg-white p-6 shadow-sm sm:p-8">
-        {!checkoutId ? (
+        {!paymentReference ? (
           <p className="text-sm text-[#718096]">No checkout reference was provided.</p>
         ) : paymentQuery.isLoading ? (
           <p role="status">Checking your payment…</p>

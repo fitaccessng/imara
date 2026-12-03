@@ -2,7 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { FolderPermissionEffect, InvitationStatus, Prisma, WorkspaceMemberStatus, WorkspaceRole } from '@prisma/client';
+import { FolderPermissionEffect, InvitationStatus, Plan, Prisma, WorkspaceMemberStatus, WorkspaceRole } from '@prisma/client';
 import { createOpaqueToken, hashToken } from '../auth/token';
 import { MailerService } from '../auth/mailer.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -159,6 +159,12 @@ export class WorkspacesService {
       const subscription = await tx.subscription.findUnique({ where: { userId } });
       if (!subscription) throw new NotFoundException('Subscription not found');
       const plan = await this.plans.currentPlan(subscription, tx);
+      if (plan === Plan.FREE) {
+        const ownedWorkspaceCount = await tx.workspace.count({ where: { ownerUserId: userId } });
+        if (ownedWorkspaceCount >= 1) {
+          throw new ForbiddenException('Upgrade to a Pro or Business plan to create more business workspaces.');
+        }
+      }
       const entitlements = await this.plans.getEntitlements(plan, tx);
       const created = await tx.workspace.create({
         data: { name, ownerUserId: userId, storageLimitBytes: entitlements.storageLimitBytes },

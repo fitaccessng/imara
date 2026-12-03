@@ -886,7 +886,7 @@ export class AdminService {
     const where: Prisma.PlatformAnnouncementWhereInput = {
       archivedAt: query.archived ? { not: null } : null,
     };
-    const [totalItems, records, emailDeliveryGroups] = await Promise.all([
+    const [totalItems, records, emailDeliveryGroups, inAppDeliveryGroups] = await Promise.all([
       this.prisma.platformAnnouncement.count({ where }),
       this.prisma.platformAnnouncement.findMany({
         where,
@@ -901,6 +901,7 @@ export class AdminService {
           target: true,
           signupWindowMinutes: true,
           emailEnabled: true,
+          pushEnabled: true,
           createdAt: true,
           archivedAt: true,
           _count: { select: { deliveries: true } },
@@ -910,6 +911,10 @@ export class AdminService {
         by: ['announcementId', 'emailStatus'],
         _count: { _all: true },
       }),
+      this.prisma.platformAnnouncementDelivery.groupBy({
+        by: ['announcementId', 'inAppReadAt', 'dismissedAt'],
+        _count: { _all: true },
+      }),
     ]);
     const emailStatusCounts = new Map<string, Record<string, number>>();
     for (const { announcementId, emailStatus, _count } of emailDeliveryGroups) {
@@ -917,12 +922,35 @@ export class AdminService {
       current[emailStatus] = _count._all;
       emailStatusCounts.set(announcementId, current);
     }
+    const inAppStatusCounts = new Map<string, { total: number; unread: number; read: number; dismissed: number }>();
+    for (const { announcementId, inAppReadAt, dismissedAt, _count } of inAppDeliveryGroups) {
+      const current = inAppStatusCounts.get(announcementId) ?? {
+        total: 0,
+        unread: 0,
+        read: 0,
+        dismissed: 0,
+      };
+      current.total += _count._all;
+      if (dismissedAt) current.dismissed += _count._all;
+      else if (inAppReadAt) current.read += _count._all;
+      else current.unread += _count._all;
+      inAppStatusCounts.set(announcementId, current);
+    }
 
     return {
       items: records.map(({ _count, ...record }) => ({
         ...record,
         recipientCount: _count.deliveries,
+        inAppDelivery: inAppStatusCounts.get(record.id) ?? {
+          total: _count.deliveries,
+          unread: _count.deliveries,
+          read: 0,
+          dismissed: 0,
+        },
         emailDelivery: emailStatusCounts.get(record.id) ?? {},
+        pushDelivery: record.pushEnabled
+          ? { NOT_CONFIGURED: _count.deliveries }
+          : { NOT_REQUESTED: _count.deliveries },
       })),
       page: pageMetadata(query, totalItems),
     };
@@ -1241,6 +1269,12 @@ export class AdminService {
     input: AdminAnnouncementCreateDto,
     request: PlatformAdminRequest,
   ) {
+    const pushEnabled = input.pushEnabled ?? false;
+    if (pushEnabled) {
+      throw new ServiceUnavailableException(
+        'Push delivery is not configured. The announcement was not created and no push deliveries were queued.',
+      );
+    }
     if (input.emailEnabled && !this.mailer?.isSmtpConfigured()) {
       throw new ServiceUnavailableException(
         'Configure SMTP email delivery before sending announcements by email.',
@@ -1297,6 +1331,7 @@ export class AdminService {
           target: input.target,
           signupWindowMinutes: input.signupWindowMinutes ?? null,
           emailEnabled: input.emailEnabled,
+          pushEnabled,
           createdByUserId: request.platformAdmin.id,
         },
         select: {
@@ -1306,6 +1341,7 @@ export class AdminService {
           target: true,
           signupWindowMinutes: true,
           emailEnabled: true,
+          pushEnabled: true,
           createdAt: true,
           archivedAt: true,
         },
@@ -1331,6 +1367,7 @@ export class AdminService {
           signupWindowMinutes: input.signupWindowMinutes ?? null,
           recipientCount: recipients.length,
           emailEnabled: input.emailEnabled,
+          pushEnabled,
         },
       );
 

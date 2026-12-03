@@ -235,10 +235,21 @@ interface AdminAnnouncement {
   target: "AUDIENCE" | "SIGNUP_WINDOW" | "SELECTED";
   signupWindowMinutes: number | null;
   emailEnabled: boolean;
+  pushEnabled?: boolean;
   createdAt: string;
   archivedAt: string | null;
   recipientCount: number;
+  inAppDelivery?: { total: number; unread: number; read: number; dismissed: number };
   emailDelivery: Record<string, number>;
+  pushDelivery?: Record<string, number>;
+}
+
+interface PushDeliveryStatus {
+  providerConfigured: boolean;
+  deliveryEnabled: boolean;
+  registrationEnabled: boolean;
+  provider: string | null;
+  limitation: string | null;
 }
 
 interface AdminAnnouncementRecipient {
@@ -1069,6 +1080,11 @@ function AdminSystemHealth() {
 function AdminAnnouncements() {
   const queryClient = useQueryClient();
   const [showArchived, setShowArchived] = useState(false);
+  const pushStatusQuery = useQuery({
+    queryKey: ["admin-push-delivery-status"],
+    queryFn: () => apiRequest<PushDeliveryStatus>("/notifications/push-status"),
+  });
+  const [pushEnabled, setPushEnabled] = useState(false);
   const query = useQuery({
     queryKey: ["admin-announcements", showArchived],
     queryFn: () => {
@@ -1087,7 +1103,7 @@ function AdminAnnouncements() {
   const [recipientSearch, setRecipientSearch] = useState("");
   const [debouncedRecipientSearch, setDebouncedRecipientSearch] = useState("");
   const [selectedRecipients, setSelectedRecipients] = useState<AdminAnnouncementRecipient[]>([]);
-  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [emailEnabled, setEmailEnabled] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
@@ -1132,6 +1148,7 @@ function AdminAnnouncements() {
         ...(target === "SIGNUP_WINDOW" ? { signupWindowMinutes } : {}),
         ...(target === "SELECTED" ? { userIds: selectedRecipients.map(({ id }) => id) } : {}),
         emailEnabled,
+        pushEnabled,
       }),
     }),
     onSuccess: async (created) => {
@@ -1140,6 +1157,7 @@ function AdminAnnouncements() {
       setSelectedRecipients([]);
       setRecipientSearch("");
       setDebouncedRecipientSearch("");
+      setPushEnabled(false);
       setPreviewOpen(false);
       setActionError("");
       setNotice(`Announcement queued for ${formatNumber(created.recipientCount)} active accounts.`);
@@ -1190,6 +1208,15 @@ function AdminAnnouncements() {
   if (query.isError) return <AdminPageState title="Announcements could not load" error={query.error} retry={() => void query.refetch()} />;
   const announcements = query.data.items;
   const failedEmailCount = (item: AdminAnnouncement) => item.emailDelivery.FAILED ?? 0;
+  const pushAvailable = Boolean(
+    pushStatusQuery.data?.providerConfigured && pushStatusQuery.data.deliveryEnabled,
+  );
+  const pushStatusMessage = pushStatusQuery.isError
+    ? "Push delivery status could not be checked. Push sending is disabled until availability is confirmed."
+    : pushStatusQuery.isPending
+      ? "Checking push delivery availability…"
+      : pushStatusQuery.data?.limitation
+        ?? (pushAvailable ? `Push delivery is available${pushStatusQuery.data.provider ? ` via ${pushStatusQuery.data.provider}` : ""}.` : "Push delivery is not configured.");
   const audienceLabel = (item: AdminAnnouncement) => {
     if (item.target === "SELECTED") return "Selected customers";
     if (item.target === "SIGNUP_WINDOW") {
@@ -1209,7 +1236,7 @@ function AdminAnnouncements() {
 
   return <div className="admin-page-content">
     <header className="admin-page-heading">
-      <div><span className="admin-eyebrow">CUSTOMER COMMUNICATIONS</span><h1>Announcements</h1><p>Preview and send platform updates to active customer accounts. In-app delivery is recorded immediately; SMTP emails are queued and tracked.</p></div>
+      <div><span className="admin-eyebrow">CUSTOMER COMMUNICATIONS</span><h1>Announcements</h1><p>Preview and send platform updates to active customer accounts. In-app delivery is recorded immediately; email and push availability are tracked separately.</p></div>
       <span className="admin-readonly-chip"><ShieldCheck size={13} /> Audited send actions</span>
     </header>
     {notice && <p className="admin-action-notice" role="status">{notice}</p>}
@@ -1276,8 +1303,14 @@ function AdminAnnouncements() {
               : <span><strong>{formatNumber(recipientCount)}</strong> active customer{recipientCount === 1 ? "" : "s"} match this filter.</span>}
         </div>}
         <label className="admin-announcement-body"><span>Message</span><textarea value={body} onChange={(event) => setBody(event.target.value)} maxLength={5000} rows={6} required /></label>
+        <p className="admin-panel-note">In-app delivery is always on. Recipients can read announcements from their IMARA notifications inbox.</p>
         <label className="admin-checkbox-label"><input type="checkbox" checked={emailEnabled} onChange={(event) => setEmailEnabled(event.target.checked)} /><span>Also email recipients using configured SMTP</span></label>
         {emailEnabled && <p className="admin-panel-note">Email delivery is asynchronous. Status and failed deliveries are tracked below; SMTP must be configured on the API.</p>}
+        <label className={`admin-checkbox-label${pushAvailable ? "" : " is-unavailable"}`}>
+          <input type="checkbox" checked={pushEnabled} disabled={!pushAvailable} onChange={(event) => setPushEnabled(event.target.checked)} />
+          <span>Also send a push notification</span>
+        </label>
+        {!pushAvailable && <p className={`admin-panel-note${pushStatusQuery.isError ? " is-error" : ""}`} role={pushStatusQuery.isError ? "alert" : "status"}>{pushStatusMessage}</p>}
         <button className="admin-button admin-button-primary" type="submit" disabled={!canPreview || recipientFilterLoading || recipientCount === 0}>
           <Mail size={14} /> Preview {recipientCount ? `${formatNumber(recipientCount)} recipient${recipientCount === 1 ? "" : "s"}` : "announcement"}
         </button>
@@ -1286,7 +1319,7 @@ function AdminAnnouncements() {
         <span className="admin-eyebrow">PREVIEW · {currentTargetLabel.toUpperCase()}</span>
         <h3>{title}</h3>
         <p>{body}</p>
-        <p className="admin-panel-note">Recipients: {formatNumber(recipientCount)} active customer{recipientCount === 1 ? "" : "s"}. Delivery: in-app{emailEnabled ? " and email" : ""}.</p>
+        <p className="admin-panel-note">Recipients: {formatNumber(recipientCount)} active customer{recipientCount === 1 ? "" : "s"}. Delivery: in-app{emailEnabled ? " and email" : ""}{pushEnabled ? " and push" : ""}.</p>
         <div className="admin-form-actions">
           <button type="button" className="admin-button admin-button-secondary" onClick={() => setPreviewOpen(false)}>Continue editing</button>
           <button type="button" className="admin-button admin-button-primary" disabled={sendAnnouncement.isPending || recipientCount === 0} onClick={() => sendAnnouncement.mutate()}>
@@ -1306,11 +1339,19 @@ function AdminAnnouncements() {
       {showArchived && <p className="admin-panel-note admin-archive-note">Archived announcements are hidden from customers; delivery records and audit history remain available.</p>}
       {!announcements.length ? <div className="admin-empty-state"><Megaphone size={20} /><strong>{showArchived ? "No archived announcements" : "No announcements yet"}</strong><span>{showArchived ? "Archived announcements will appear here." : "Confirmed announcements and their delivery status will appear here."}</span></div> : (
         <div className="admin-table-wrap"><table className="admin-table">
-          <thead><tr><th>Announcement</th><th>Target</th><th>Recipients</th><th>Email delivery</th><th>Created</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Announcement</th><th>Target</th><th>Recipients</th><th>In-app delivery</th><th>Email delivery</th><th>Push delivery</th><th>Created</th><th>Actions</th></tr></thead>
           <tbody>{announcements.map((item) => <tr key={item.id}>
             <td><strong>{item.title}</strong><small>{item.body.slice(0, 100)}{item.body.length > 100 ? "…" : ""}</small>{item.archivedAt && <small className="admin-announcement-archived">Archived {formatDate(item.archivedAt)}</small>}</td>
             <td>{audienceLabel(item)}</td><td>{formatNumber(item.recipientCount)}</td>
+            <td>{item.inAppDelivery
+              ? `${formatNumber(item.inAppDelivery.read)} read · ${formatNumber(item.inAppDelivery.unread)} unread`
+              : "Delivered to inbox"}</td>
             <td>{item.emailEnabled ? <span>{formatNumber(item.emailDelivery.SENT ?? 0)} sent · {formatNumber(item.emailDelivery.PENDING ?? 0)} pending · {formatNumber(failedEmailCount(item))} failed</span> : "Not requested"}</td>
+            <td>{!item.pushEnabled
+              ? "Not requested"
+              : item.pushDelivery?.NOT_CONFIGURED
+                ? `Not configured · ${formatNumber(item.pushDelivery.NOT_CONFIGURED)}`
+                : Object.entries(item.pushDelivery ?? {}).map(([status, count]) => `${formatNumber(count)} ${status.toLowerCase().replace(/_/g, " ")}`).join(" · ") || "No delivery records"}</td>
             <td>{formatDate(item.createdAt)}</td>
             <td><div className="admin-announcement-actions">
               {showArchived

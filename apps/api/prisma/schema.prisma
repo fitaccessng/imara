@@ -386,6 +386,7 @@ model User {
   platformAdminAuditEvents       PlatformAdminAuditLog[]        @relation("PlatformAdminAuditActor")
   createdPlatformAnnouncements   PlatformAnnouncement[]         @relation("PlatformAnnouncementCreator")
   platformAnnouncementDeliveries PlatformAnnouncementDelivery[]
+  devicePushTokens               DevicePushToken[]
   createdAdminEmailCampaigns     AdminEmailCampaign[]           @relation("AdminEmailCampaignCreator")
   adminEmailCampaignDeliveries   AdminEmailCampaignDelivery[]
   supportTickets                 SupportTicket[]                @relation("SupportTicketCustomer")
@@ -1417,6 +1418,18 @@ model CalendarReminderRecipient {
   @@index([emailStatus, updatedAt])
 }
 
+model DevicePushToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique @db.VarChar(255)
+  platform  String   @db.VarChar(20)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
 model FileDelivery {
   id          String     @id @default(uuid()) @db.Uuid
   workspaceId String     @db.Uuid
@@ -1521,6 +1534,7 @@ model PlatformAnnouncement {
   target              PlatformAnnouncementTarget     @default(AUDIENCE)
   signupWindowMinutes Int?
   emailEnabled        Boolean                        @default(false)
+  pushEnabled         Boolean                        @default(false)
   createdAt           DateTime                       @default(now())
   archivedAt          DateTime?
   createdByUserId     String                         @db.Uuid
@@ -1536,6 +1550,7 @@ model PlatformAnnouncementDelivery {
   announcementId String                          @db.Uuid
   userId         String                          @db.Uuid
   inAppReadAt    DateTime?
+  dismissedAt    DateTime?
   emailStatus    PlatformAnnouncementEmailStatus @default(NOT_REQUESTED)
   emailAttempts  Int                             @default(0)
   emailSentAt    DateTime?
@@ -1547,6 +1562,7 @@ model PlatformAnnouncementDelivery {
 
   @@unique([announcementId, userId])
   @@index([userId, inAppReadAt, createdAt])
+  @@index([userId, dismissedAt, createdAt])
   @@index([emailStatus, updatedAt])
 }
 
@@ -1623,11 +1639,13 @@ model Notification {
   metadata    Json?
   sourceKey   String?    @unique @db.VarChar(200)
   readAt      DateTime?
+  dismissedAt DateTime?
   createdAt   DateTime   @default(now())
   workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
+  @@index([userId, dismissedAt, createdAt])
   @@index([workspaceId, createdAt])
 }
 

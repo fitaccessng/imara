@@ -32,6 +32,7 @@ describe('BachsPaymentService', () => {
   const subscriptionFindUnique = jest.fn();
   const paymentAttemptCreate = jest.fn();
   const paymentAttemptUpdate = jest.fn();
+  const paymentAttemptUpdateMany = jest.fn();
   const paymentAttemptFindUnique = jest.fn();
   const paymentAttemptFindFirst = jest.fn();
   const transaction = jest.fn();
@@ -42,6 +43,7 @@ describe('BachsPaymentService', () => {
     paymentAttempt: {
       create: paymentAttemptCreate,
       update: paymentAttemptUpdate,
+      updateMany: paymentAttemptUpdateMany,
       findUnique: paymentAttemptFindUnique,
       findFirst: paymentAttemptFindFirst,
     },
@@ -389,6 +391,37 @@ describe('BachsPaymentService', () => {
     await expect(service.verifyCheckoutForAdmin('chk_checkout123'))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('marks a checkout expired when the provider confirms its expiration', async () => {
+    paymentAttemptFindUnique.mockResolvedValue({
+      id: 'attempt-id',
+      userId: 'user-id',
+      checkoutId: 'chk_checkout123',
+      plan: Plan.PRO,
+      amountMinor: 300_000n,
+      currency: 'NGN',
+      status: PaymentAttemptStatus.PENDING,
+    });
+    userFindUnique.mockResolvedValue({ email: 'person@example.com' });
+    paymentAttemptUpdateMany.mockResolvedValue({ count: 1 });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({
+        checkout_id: 'chk_checkout123',
+        status: 'expired',
+        payment_status: 'unpaid',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+
+    await expect(service.verifyCheckoutForAdmin('chk_checkout123')).resolves.toMatchObject({
+      status: 'EXPIRED',
+      activated: false,
+    });
+    expect(paymentAttemptUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'attempt-id', status: PaymentAttemptStatus.PENDING },
+      data: { status: PaymentAttemptStatus.EXPIRED },
+    });
   });
 
   it.each([

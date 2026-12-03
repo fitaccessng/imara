@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
@@ -35,6 +36,15 @@ export class BillingController {
   @UseGuards(SessionGuard)
   listPayments(@Req() req: AuthenticatedRequest) {
     return this.payments.listPayments(req.auth.userId);
+  }
+
+  @Get('payments/attempt/:attemptId')
+  @UseGuards(SessionGuard)
+  paymentByAttempt(
+    @Req() req: AuthenticatedRequest,
+    @Param('attemptId', new ParseUUIDPipe()) attemptId: string,
+  ) {
+    return this.payments.getPaymentByAttemptId(req.auth.userId, attemptId);
   }
 
   @Get('payments/:checkoutId')

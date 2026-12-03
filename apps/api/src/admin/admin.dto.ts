@@ -204,6 +204,10 @@ export class AdminAnnouncementCreateDto {
 
   @IsBoolean()
   emailEnabled!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  pushEnabled?: boolean = false;
 }
 
 export class AdminAnnouncementRecipientsQueryDto extends AdminPageQueryDto {
