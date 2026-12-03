@@ -403,6 +403,31 @@ upload/delete records older than one hour are recovered lazily on the user's nex
 Until recovery succeeds, reserved bytes remain unavailable rather than risking a quota
 overrun. This is not a substitute for provider-side lifecycle rules or monitoring.
 
+## Mobile device backups
+
+The authenticated device-backup API accepts a file manifest, reserves the account's
+storage quota, and stores each file as a normal personal-library file after upload
+verification. Uploads are resumable in 8 MiB parts and expire after 24 hours. Every
+session is scoped to its owner; idempotency keys make session creation safe to retry.
+Finalization verifies the part sequence and sizes, assembled size, and SHA-256 before
+converting reserved bytes to used bytes. A periodic cleanup releases expired
+reservations and retries temporary-object deletion. Duplicate checks only consider
+ready, nondeleted personal files belonging to the signed-in user.
+
+| Method | Route | Request / response |
+|---|---|---|
+| POST | `/api/v1/files/backup/check` | `{sha256}` → `{exists}` |
+| POST | `/api/v1/files/backup/uploads` | `{name,mimeType,sizeBytes,sha256,idempotencyKey?}` → `{sessionId,status,sizeBytes,chunkSizeBytes,partCount,expiresAt}` |
+| GET | `/api/v1/files/backup/uploads/:sessionId` | Returns session state, uploaded `parts`, and `missingPartNumbers` |
+| PUT | `/api/v1/files/backup/uploads/:sessionId/parts/:partNumber` | Multipart field `file`, one 8 MiB part (final part may be smaller) |
+| POST | `/api/v1/files/backup/uploads/:sessionId/complete` | Verifies and finalizes; returns the personal-library file metadata |
+| DELETE | `/api/v1/files/backup/uploads/:sessionId` | Cancels an unfinished session and releases its reservation |
+
+These legacy plaintext backup routes are blocked for accounts with an active or
+completed encrypted-vault migration. Backup scan status and aggregate progress remain
+device-local; the API exposes per-file upload-session status, not an account-wide backup
+job.
+
 ## API contract
 
 JSON request bodies are validated; unknown fields are rejected. Passwords require

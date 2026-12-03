@@ -71,6 +71,7 @@ describe('DeviceBackupService', () => {
   const sessionFindFirst = jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
     if ('idempotencyKey' in where) return state.idempotencyKey === where.idempotencyKey ? state : null;
     if (where.id !== state.id || where.userId !== userId) return null;
+    if (typeof where.status === 'string' && state.status !== where.status) return null;
     return state;
   });
   const sessionUpdateMany = jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
@@ -180,12 +181,18 @@ describe('DeviceBackupService', () => {
     },
     deviceBackupUploadArtifact: {
       create: jest.fn(async ({ data }: { data: { sessionId: string; objectKey: string } }) => {
+        if (artifactRecords.some((artifact) => artifact.objectKey === data.objectKey)) {
+          throw new Error('Unique constraint failed on objectKey');
+        }
         artifactRecords.push(data);
         return data;
       }),
-      upsert: jest.fn(async ({ create }: {
+      upsert: jest.fn(async ({ where, create }: {
+        where: { objectKey: string };
         create: { sessionId: string; objectKey: string };
       }) => {
+        const existing = artifactRecords.find((artifact) => artifact.objectKey === where.objectKey);
+        if (existing) return existing;
         artifactRecords.push(create);
         return create;
       }),
@@ -266,6 +273,43 @@ describe('DeviceBackupService', () => {
     expect(state.status).toBe(DeviceBackupUploadStatus.OPEN);
     expect(tx.subscription.updateMany).not.toHaveBeenCalled();
     expect(objects.putAndHash).not.toHaveBeenCalled();
+  });
+
+  it('reopens finalization when a recorded part has an invalid size', async () => {
+    partRecords.push({
+      sessionId,
+      partNumber: 0,
+      objectKey: `${userId}/part-0`,
+      sizeBytes: BigInt(bytes.length + 1),
+      contentHash: sha256,
+    });
+
+    await expect(service.completeUpload(userId, sessionId)).rejects.toThrow('Upload part 0 has an invalid size');
+
+    expect(state.status).toBe(DeviceBackupUploadStatus.OPEN);
+    expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    expect(objects.putAndHash).not.toHaveBeenCalled();
+  });
+
+  it('keeps transient object-store failures retryable and completes on retry', async () => {
+    state = { ...session, status: DeviceBackupUploadStatus.FINALIZING };
+    partRecords.push({
+      sessionId,
+      partNumber: 0,
+      objectKey: `${userId}/part-0`,
+      sizeBytes: BigInt(bytes.length),
+      contentHash: sha256,
+    });
+    objects.get.mockRejectedValueOnce(new Error('temporary object-store error'));
+
+    await expect(service.completeUpload(userId, sessionId)).rejects.toThrow('temporary object-store error');
+    expect(state.status).toBe(DeviceBackupUploadStatus.FINALIZING);
+
+    await expect(service.completeUpload(userId, sessionId)).resolves.toMatchObject({
+      id: file.id,
+      sizeBytes: String(bytes.length),
+    });
+    expect(state.status).toBe(DeviceBackupUploadStatus.COMPLETED);
   });
 
   it('returns the original session for a matching idempotency key', async () => {
@@ -410,6 +454,35 @@ describe('DeviceBackupService', () => {
       },
     }));
     expect(completed).toBe(true);
+  });
+
+  it('allows concurrent completion retries without a unique-artifact 500', async () => {
+    state = { ...session, status: DeviceBackupUploadStatus.FINALIZING };
+    partRecords.push({
+      sessionId,
+      partNumber: 0,
+      objectKey: `${userId}/device-backup/${sessionId}/parts/part-0`,
+      sizeBytes: BigInt(bytes.length),
+      contentHash: sha256,
+    });
+    prisma.storedFile.findFirst.mockResolvedValue(file);
+    objects.get.mockImplementation(async () => ({ body: Readable.from([bytes]) }));
+
+    const results = await Promise.all([
+      service.completeUpload(userId, sessionId),
+      service.completeUpload(userId, sessionId),
+    ]);
+
+    expect(results).toEqual([
+      expect.objectContaining({ id: file.id, sizeBytes: String(bytes.length) }),
+      expect.objectContaining({ id: file.id, sizeBytes: String(bytes.length) }),
+    ]);
+    expect(prisma.deviceBackupUploadArtifact.upsert).toHaveBeenCalledWith({
+      where: { objectKey: session.objectKey },
+      create: { sessionId, objectKey: session.objectKey },
+      update: {},
+    });
+    expect(artifactRecords.filter((artifact) => artifact.objectKey === session.objectKey)).toHaveLength(1);
   });
 
   it('creates a personal file from a zero-byte upload without any parts', async () => {

@@ -344,10 +344,7 @@ export class DeviceBackupService {
     });
     const partCount = this.partCount(session.sizeBytes, session.partSizeBytes);
     if (parts.length !== partCount || parts.some((part, index) => part.partNumber !== index)) {
-      await this.prisma.deviceBackupUploadSession.updateMany({
-        where: { id: session.id, userId, status: DeviceBackupUploadStatus.FINALIZING },
-        data: { status: DeviceBackupUploadStatus.OPEN },
-      });
+      await this.reopenFinalizingUpload(session);
       throw new ConflictException('One or more upload parts are missing.');
     }
     for (let index = 0; index < parts.length; index += 1) {
@@ -355,6 +352,7 @@ export class DeviceBackupService {
         ? Number(session.sizeBytes) - index * session.partSizeBytes
         : session.partSizeBytes;
       if (parts[index].sizeBytes !== BigInt(expected)) {
+        await this.reopenFinalizingUpload(session);
         throw new ConflictException(`Upload part ${index} has an invalid size.`);
       }
     }
@@ -365,6 +363,7 @@ export class DeviceBackupService {
       const hash = createHash('sha256');
       let actualSize = 0;
       const service = this.objects;
+      const backupService = this;
       await pipeline(
         (async function* () {
           for (const part of parts) {
@@ -377,14 +376,16 @@ export class DeviceBackupService {
               const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
               partActualSize += chunk.length;
               if (partActualSize > expectedPartSize) {
-                throw new BadRequestException(`Upload part ${part.partNumber} has an invalid size.`);
+                await backupService.reopenFinalizingUpload(session);
+                throw new ConflictException(`Upload part ${part.partNumber} has an invalid size.`);
               }
               actualSize += chunk.length;
               hash.update(chunk);
               yield chunk;
             }
             if (partActualSize !== expectedPartSize) {
-              throw new BadRequestException(`Upload part ${part.partNumber} has an invalid size.`);
+              await backupService.reopenFinalizingUpload(session);
+              throw new ConflictException(`Upload part ${part.partNumber} has an invalid size.`);
             }
           }
         })(),
@@ -397,8 +398,10 @@ export class DeviceBackupService {
         throw new BadRequestException('The completed upload does not match its SHA-256 manifest.');
       }
 
-      await this.prisma.deviceBackupUploadArtifact.create({
-        data: { sessionId: session.id, objectKey: session.objectKey },
+      await this.prisma.deviceBackupUploadArtifact.upsert({
+        where: { objectKey: session.objectKey },
+        create: { sessionId: session.id, objectKey: session.objectKey },
+        update: {},
       });
       const finalHash = await this.objects.putAndHash(
         session.objectKey,
@@ -651,6 +654,18 @@ export class DeviceBackupService {
     const session = await this.prisma.deviceBackupUploadSession.findFirst({ where: { id: sessionId, userId } });
     if (!session) throw new NotFoundException('Upload session not found');
     return session;
+  }
+
+  private async reopenFinalizingUpload(session: { id: string; userId: string }): Promise<void> {
+    await this.prisma.deviceBackupUploadSession.updateMany({
+      where: {
+        id: session.id,
+        userId: session.userId,
+        status: DeviceBackupUploadStatus.FINALIZING,
+        expiresAt: { gt: new Date() },
+      },
+      data: { status: DeviceBackupUploadStatus.OPEN },
+    });
   }
 
   private assertNotExpired(session: { expiresAt: Date; status: DeviceBackupUploadStatus }): void {
