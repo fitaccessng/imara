@@ -329,7 +329,8 @@ export function DocumentStudioPage() {
     },
     onSuccess: async ({ published, token }) => {
       setEditing({ ...published, shareActive: true });
-      setShareUrl(`${window.location.origin}/respond/${encodeURIComponent(token)}`);
+      const publicOrigin = import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin;
+      setShareUrl(`${publicOrigin}/respond/${encodeURIComponent(token)}`);
       setNotice("Link active");
       setError("");
       await queryClient.invalidateQueries({ queryKey: ["personal-documents"] });

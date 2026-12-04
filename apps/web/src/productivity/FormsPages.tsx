@@ -88,7 +88,8 @@ export function FormsPage() {
   const share = useMutation({
     mutationFn: (formId: string) => apiRequest<{ token: string }>(`${basePath}/${formId}/share`, { method: "POST" }),
     onSuccess: async ({ token }) => {
-      setShareLink(`${window.location.origin}/form/${token}`);
+      const publicOrigin = import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin;
+      setShareLink(`${publicOrigin}/form/${token}`);
       setMessage("A new public link is ready. Sharing again replaces the previous link.");
       await queryClient.invalidateQueries({ queryKey: ["workspace-forms", workspaceId] });
     },

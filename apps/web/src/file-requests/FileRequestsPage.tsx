@@ -34,7 +34,8 @@ interface UploadFailure {
 }
 
 function requestLink(token: string) {
-  return `${window.location.origin}/request/${encodeURIComponent(token)}`;
+  const publicOrigin = import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin;
+  return `${publicOrigin}/request/${encodeURIComponent(token)}`;
 }
 
 function formatBytes(bytes: number) {

@@ -9,6 +9,13 @@ import { App } from "./App";
 import { ApiError } from "./lib/api";
 import "./styles.css";
 
+if (import.meta.env.PROD && window.location.hostname === "useimara.space") {
+  const canonicalUrl = new URL(window.location.href);
+  canonicalUrl.protocol = "https:";
+  canonicalUrl.hostname = "www.useimara.space";
+  window.location.replace(canonicalUrl.toString());
+}
+
 if ("serviceWorker" in navigator && window.isSecureContext) {
   void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
     .catch((error: unknown) => console.warn("IMARA offline shell registration failed.", error));

@@ -56,7 +56,7 @@ export function FileShareDialog({
   });
 
   const shareUrl = createdLink
-    ? `${window.location.origin}/share/${encodeURIComponent(createdLink.token)}`
+    ? `${import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin}/share/${encodeURIComponent(createdLink.token)}`
     : "";
 
   async function copyLink() {
