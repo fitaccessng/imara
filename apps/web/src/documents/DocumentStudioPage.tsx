@@ -44,6 +44,23 @@ interface InvoiceLine {
 interface DocumentContent {
   questions?: DocumentQuestion[];
   body?: string;
+  agreement?: {
+    referenceNumber?: string;
+    businessName?: string;
+    registrationNumber?: string;
+    businessType?: string;
+    industry?: string;
+    businessAddress?: string;
+    representativeName?: string;
+    representativePosition?: string;
+    officialEmail?: string;
+    officialPhone?: string;
+    activities?: string[];
+    governingLaw?: string;
+    effectiveDate?: string;
+    clauses?: Record<string, boolean>;
+    version?: string;
+  };
   businessName?: string;
   customerName?: string;
   customerEmail?: string;
@@ -71,7 +88,7 @@ interface StudioDocument {
 
 type PublicDocument = Pick<StudioDocument, "id" | "type" | "title" | "description" | "content">;
 
-const invoiceCurrencies = ["NGN", "USD", "GBP", "EUR", "GHS", "KES", "ZAR", "CAD", "AUD", "INR"] as const;
+const invoiceCurrencies = ["NGN", "ZAR"] as const;
 
 interface FormResponse {
   id: string;
@@ -138,13 +155,47 @@ const QUESTION_LABEL: Record<QuestionKind, string> = {
 
 function makeDefaultContent(type: DocumentKind): DocumentContent {
   if (type === "FORM") return { questions: [] };
-  if (type === "AGREEMENT") return { body: "" };
+  if (type === "AGREEMENT") return {
+    agreement: {
+      referenceNumber: `IMA-AGR-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`,
+      businessName: "",
+      registrationNumber: "",
+      businessType: "Limited Liability Company",
+      industry: "",
+      businessAddress: "",
+      representativeName: "",
+      representativePosition: "",
+      officialEmail: "",
+      officialPhone: "",
+      activities: [],
+      governingLaw: "Federal Republic of Nigeria",
+      effectiveDate: new Date().toISOString().slice(0, 10),
+      clauses: {
+        accountOwnership: true,
+        workspaceAdministration: true,
+        documentOwnership: true,
+        sharingPermissions: true,
+        teamResponsibilities: true,
+        electronicSignatures: true,
+        privacyConfidentiality: true,
+        subscriptionPayments: true,
+        acceptableUse: true,
+        suspensionTermination: true,
+        retentionDeletion: true,
+        liabilityIndemnity: true,
+        disputeResolution: true,
+        amendments: true,
+      },
+      version: "1.0",
+    },
+    body: "",
+  };
   const today = new Date().toISOString().slice(0, 10);
   return {
     invoiceNumber: `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`,
     issueDate: today,
     dueDate: "",
-    currency: "USD",
+    currency: "NGN",
     lineItems: [{ description: "", quantity: 1, unitPrice: 0 }],
     note: "",
   };
@@ -186,8 +237,16 @@ function validateForSharing(document: StudioDocument): string | null {
       return "Choice questions require unique, non-empty options.";
     }
   }
-  if (document.type === "AGREEMENT" && !document.content.body?.trim()) {
-    return "Agreement terms required.";
+  if (document.type === "AGREEMENT") {
+    const agreement = document.content.agreement;
+    if (agreement) {
+      if (!agreement.businessName?.trim() || !agreement.representativeName?.trim() || !agreement.officialEmail?.trim()) {
+        return "Business name, representative, and official email required.";
+      }
+    }
+    if (!document.content.body?.trim() && !agreement) {
+      return "Agreement terms required.";
+    }
   }
   if (document.type === "INVOICE") {
     const c = document.content;
@@ -817,8 +876,8 @@ export function DocumentStudioPage() {
 
                 {editing.type === "AGREEMENT" && (
                   <AgreementEditor
-                    body={editing.content.body ?? ""}
-                    onChange={(body) => updateContent((c) => ({ ...c, body }))}
+                    content={editing.content}
+                    onChange={(content) => updateContent(() => content)}
                   />
                 )}
 
@@ -1079,31 +1138,159 @@ function FormQuestionEditor({
   );
 }
 
+const agreementBusinessTypes = [
+  "Sole Proprietorship",
+  "Partnership",
+  "Limited Liability Company",
+  "NGO / Non-profit",
+  "Educational Institution",
+  "Hospital / Healthcare",
+  "Government / Public Body",
+  "Other Organisation",
+] as const;
+
+const agreementIndustries = [
+  "Technology",
+  "Retail",
+  "Healthcare",
+  "Education",
+  "Consulting",
+  "Financial Services",
+  "Non-profit",
+  "Media",
+  "Logistics",
+  "Professional Services",
+  "Other",
+] as const;
+
+const agreementActivityOptions = [
+  "Document storage",
+  "Team collaboration",
+  "Electronic signatures",
+  "File sharing",
+  "Public forms",
+  "Event media",
+  "AI/document tools",
+] as const;
+
+const agreementClauseOptions: Array<{ key: string; label: string }> = [
+  { key: "accountOwnership", label: "Business account ownership" },
+  { key: "workspaceAdministration", label: "Workspace management and administration" },
+  { key: "documentOwnership", label: "Document storage and ownership" },
+  { key: "sharingPermissions", label: "File sharing and access permissions" },
+  { key: "teamResponsibilities", label: "Team members and responsibilities" },
+  { key: "electronicSignatures", label: "Electronic signatures and approvals" },
+  { key: "privacyConfidentiality", label: "Data protection and confidentiality" },
+  { key: "subscriptionPayments", label: "Subscription and payment obligations" },
+  { key: "acceptableUse", label: "Acceptable platform usage" },
+  { key: "suspensionTermination", label: "Account suspension and termination" },
+  { key: "retentionDeletion", label: "Data retention and deletion" },
+  { key: "liabilityIndemnity", label: "Liability and indemnification" },
+  { key: "disputeResolution", label: "Dispute resolution" },
+  { key: "amendments", label: "Amendments and governing law" },
+];
+
+function buildAgreementTerms(content: DocumentContent): string {
+  const agreement = content.agreement;
+  if (!agreement) return content.body ?? "";
+  const name = agreement.businessName?.trim() || "[Business / Organisation Name]";
+  const representative = agreement.representativeName?.trim() || "[Authorised Representative]";
+  const position = agreement.representativePosition?.trim() || "[Position]";
+  const enabled = agreement.clauses ?? {};
+  const sections: string[] = [
+    `BUSINESS AGREEMENT`,
+    `Agreement reference: ${agreement.referenceNumber || "[Reference]"}`,
+    `Version: ${agreement.version || "1.0"}`,
+    `Effective date: ${agreement.effectiveDate || "[Date]"}`,
+    ``,
+    `This agreement is entered into by ${name}, represented by ${representative} (${position}), and IMARA.`,
+    `Business type: ${agreement.businessType || "[Business type]"}`,
+    `Industry: ${agreement.industry || "[Industry]"}${agreement.registrationNumber ? `\nRegistration number: ${agreement.registrationNumber}` : ""}`,
+    `Business address: ${agreement.businessAddress || "[Address]"}`,
+    `Official contact: ${agreement.officialEmail || "[Email]"}${agreement.officialPhone ? ` / ${agreement.officialPhone}` : ""}`,
+  ];
+  if (enabled.accountOwnership) sections.push(`\n1. BUSINESS ACCOUNT OWNERSHIP\nThe Business remains responsible for identifying authorised users and safeguarding account credentials, access controls, and representative authority.`);
+  if (enabled.workspaceAdministration) sections.push(`\n2. WORKSPACE MANAGEMENT AND ADMINISTRATION\nThe Business appoints authorised administrators to manage workspace settings, roles, invitations, and operational responsibilities.`);
+  if (enabled.documentOwnership) sections.push(`\n3. DOCUMENT STORAGE AND OWNERSHIP\nThe Business retains ownership of documents and records uploaded by authorised users. IMARA provides secure storage and platform services subject to this agreement.`);
+  if (enabled.sharingPermissions) sections.push(`\n4. FILE SHARING AND ACCESS\nThe Business controls sharing permissions and confirms that it has authority to share uploaded content with selected users, recipients, or third parties.`);
+  if (enabled.teamResponsibilities) sections.push(`\n5. TEAM MEMBERS AND RESPONSIBILITIES\nWorkspace owners and administrators are responsible for assigning suitable roles and ensuring team members use IMARA lawfully and in accordance with Business policies.`);
+  if (enabled.electronicSignatures) sections.push(`\n6. ELECTRONIC SIGNATURES AND APPROVALS\nElectronic acceptance and approval may be used to the fullest extent permitted by applicable law. Digital approval records may include name, email, time, and consent evidence.`);
+  if (enabled.privacyConfidentiality) sections.push(`\n7. DATA PROTECTION AND CONFIDENTIALITY\nThe parties will protect personal and confidential information and process data lawfully. Where the NDPA 2023 or other applicable privacy law applies, the parties will maintain appropriate security, purpose limitation, minimisation, retention, access, and breach-response controls.`);
+  if (enabled.subscriptionPayments) sections.push(`\n8. SUBSCRIPTIONS AND PAYMENTS\nThe Business will pay applicable fees, taxes, and third-party charges for its selected plan and confirms that authorised billing users may manage renewal and payment information.`);
+  if (enabled.acceptableUse) sections.push(`\n9. ACCEPTABLE PLATFORM USE\nThe Business and its authorised users will not misuse IMARA, infringe intellectual-property or privacy rights, upload unlawful content, evade security controls, or use the platform for fraudulent activity.`);
+  if (enabled.suspensionTermination) sections.push(`\n10. SUSPENSION AND TERMINATION\nIMARA may suspend or terminate access for material breach, unlawful use, security risk, non-payment, or where required by law. The Business may export authorised records and terminate the account subject to applicable plan terms.`);
+  if (enabled.retentionDeletion) sections.push(`\n11. DATA RETENTION AND DELETION\nInformation will be retained only for the purposes and periods required for service delivery, legal obligations, and legitimate operational needs. Approved deletion requests will be processed subject to required retention and technical limitations.`);
+  if (enabled.liabilityIndemnity) sections.push(`\n12. LIABILITY AND INDEMNITY\nTo the extent permitted by law, each party is responsible for losses caused by its breach or unlawful acts. Neither party intends to exclude mandatory statutory rights or liability that cannot lawfully be excluded.`);
+  if (enabled.disputeResolution) sections.push(`\n13. DISPUTE RESOLUTION\nThe parties will first attempt good-faith negotiation. Unresolved disputes will be handled under the governing law and an appropriate court or dispute-resolution forum in the applicable jurisdiction.`);
+  if (enabled.amendments) sections.push(`\n14. AMENDMENTS AND GOVERNING LAW\nThis agreement is governed by the laws of ${agreement.governingLaw || "Federal Republic of Nigeria"}, subject to mandatory applicable law. Material changes require notice and re-acceptance where necessary.`);
+  if (agreement.activities?.length) sections.push(`\nSELECTED ACTIVITIES\n${agreement.activities.join("; ")}.`);
+  sections.push(`\nBy accepting electronically, ${representative} confirms authority to bind ${name}.`);
+  return sections.join("\n");
+}
+
 function AgreementEditor({
-  body,
+  content,
   onChange,
 }: {
-  body: string;
-  onChange: (body: string) => void;
+  content: DocumentContent;
+  onChange: (content: DocumentContent) => void;
 }) {
+  const agreement = content.agreement ?? {
+    referenceNumber: "",
+    businessName: "",
+    registrationNumber: "",
+    businessType: "Limited Liability Company",
+    industry: "",
+    businessAddress: "",
+    representativeName: "",
+    representativePosition: "",
+    officialEmail: "",
+    officialPhone: "",
+    activities: [] as string[],
+    governingLaw: "Federal Republic of Nigeria",
+    effectiveDate: "",
+    clauses: {} as Record<string, boolean>,
+    version: "1.0",
+  };
+  function setAgreement<K extends keyof NonNullable<DocumentContent["agreement"]>>(key: K, value: NonNullable<DocumentContent["agreement"]>[K]) {
+    const next = { ...agreement, [key]: value };
+    const nextContent = { ...content, agreement: next, body: buildAgreementTerms({ ...content, agreement: next }) };
+    onChange(nextContent);
+  }
+  const clauses = agreement.clauses ?? {};
   return (
-    <section className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <label htmlFor="agreement-terms" className="font-medium text-slate-700">
-          Agreement terms
-        </label>
-        <span className="text-slate-400 tabular-nums">{body.length} / 30,000</span>
+    <section className="agreement-generator">
+      <div className="agreement-generator-heading">
+        <div>
+          <span className="agreement-generator-kicker">IMARA BUSINESS AGREEMENT GENERATOR</span>
+          <h3>Business and legal profile</h3>
+        </div>
+        <span>v{agreement.version || "1.0"}</span>
       </div>
-      <textarea
-        id="agreement-terms"
-        rows={14}
-        maxLength={30000}
-        value={body}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Write scope, deliverables, payment terms, or legal clauses..."
-        aria-label="Terms"
-        className="w-full rounded-xl border border-slate-300 bg-white p-3.5 font-mono text-xs leading-relaxed text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 sm:p-4"
-      />
+
+      <div className="agreement-generator-grid">
+        <label className="document-editor-field"><span>Agreement reference</span><input value={agreement.referenceNumber ?? ""} onChange={(event) => setAgreement("referenceNumber", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Version</span><input value={agreement.version ?? "1.0"} onChange={(event) => setAgreement("version", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Business / organisation name</span><input value={agreement.businessName ?? ""} onChange={(event) => setAgreement("businessName", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Registration number <small>Optional</small></span><input value={agreement.registrationNumber ?? ""} onChange={(event) => setAgreement("registrationNumber", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Business type</span><select value={agreement.businessType ?? ""} onChange={(event) => setAgreement("businessType", event.target.value)}>{agreementBusinessTypes.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="document-editor-field"><span>Industry or category</span><select value={agreement.industry ?? ""} onChange={(event) => setAgreement("industry", event.target.value)}><option value="">Select industry</option>{agreementIndustries.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="document-editor-field agreement-span-full"><span>Business address</span><input value={agreement.businessAddress ?? ""} onChange={(event) => setAgreement("businessAddress", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Representative full name</span><input value={agreement.representativeName ?? ""} onChange={(event) => setAgreement("representativeName", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Representative position</span><input value={agreement.representativePosition ?? ""} onChange={(event) => setAgreement("representativePosition", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Official email</span><input type="email" value={agreement.officialEmail ?? ""} onChange={(event) => setAgreement("officialEmail", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Official phone</span><input value={agreement.officialPhone ?? ""} onChange={(event) => setAgreement("officialPhone", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Effective date</span><input type="date" value={agreement.effectiveDate ?? ""} onChange={(event) => setAgreement("effectiveDate", event.target.value)} /></label>
+        <label className="document-editor-field"><span>Governing law</span><input value={agreement.governingLaw ?? "Federal Republic of Nigeria"} onChange={(event) => setAgreement("governingLaw", event.target.value)} /></label>
+      </div>
+
+      <fieldset className="agreement-generator-activities"><legend>Relevant platform activities</legend><div>{agreementActivityOptions.map((activity) => <label key={activity}><input type="checkbox" checked={(agreement.activities ?? []).includes(activity)} onChange={(event) => setAgreement("activities", event.target.checked ? [...(agreement.activities ?? []), activity] : (agreement.activities ?? []).filter((item) => item !== activity))} /><span>{activity}</span></label>)}</div></fieldset>
+
+      <fieldset className="agreement-generator-clauses"><legend>Agreement sections</legend><div>{agreementClauseOptions.map((clause) => <label key={clause.key}><input type="checkbox" checked={clauses[clause.key] !== false} onChange={(event) => setAgreement("clauses", { ...clauses, [clause.key]: event.target.checked })} /><span>{clause.label}</span></label>)}</div></fieldset>
+
+      <div className="agreement-generator-preview"><div><strong>Generated agreement preview</strong><span>Review the complete terms before sharing.</span></div><textarea readOnly value={buildAgreementTerms(content)} aria-label="Generated agreement preview" /></div>
+
+      <div className="agreement-generator-note">This is a general master-agreement framework, not legal advice. Have a Nigerian legal professional review the final terms, especially NDPA 2023 provisions.</div>
     </section>
   );
 }
@@ -1645,9 +1832,19 @@ export function PublicDocumentPage() {
     consent: boolean;
     onConsentChange: (value: boolean) => void;
   }) {
+    const agreement = content.agreement;
+    const terms = agreement ? buildAgreementTerms(content) : content.body || "No agreement terms have been added.";
     return (
       <section className="public-agreement">
-        <div className="public-agreement-copy">{content.body || "No agreement terms have been added."}</div>
+        {agreement && (
+          <div className="public-agreement-profile">
+            {agreement.referenceNumber && <div><span>Agreement reference</span><strong>{agreement.referenceNumber}</strong></div>}
+            {agreement.businessName && <div><span>Business</span><strong>{agreement.businessName}</strong></div>}
+            {agreement.representativeName && <div><span>Representative</span><strong>{agreement.representativeName}{agreement.representativePosition ? ` · ${agreement.representativePosition}` : ""}</strong></div>}
+            {agreement.version && <div><span>Version</span><strong>{agreement.version}</strong></div>}
+          </div>
+        )}
+        <div className="public-agreement-copy">{terms}</div>
         <label className="public-agreement-consent">
           <input
             type="checkbox"

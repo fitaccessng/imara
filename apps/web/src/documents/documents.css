@@ -361,6 +361,74 @@
 .agreement-editor > p { margin: 0; color: #849080; font-size: 10px; line-height: 1.6; }
 .agreement-editor textarea { min-height: 260px; background: #fffefa; }
 
+.agreement-generator {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.agreement-generator-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid #e6ebe3;
+}
+.agreement-generator-heading > div { display: grid; gap: 4px; }
+.agreement-generator-kicker { color: #927344; font-size: 9px; font-weight: 800; letter-spacing: .14em; }
+.agreement-generator-heading h3 { margin: 0; color: #294333; font-family: Georgia, "Times New Roman", serif; font-size: 21px; font-weight: 500; }
+.agreement-generator-heading > span { flex: none; border-radius: 999px; background: #f1f4ed; padding: 6px 9px; color: #657363; font-size: 10px; }
+.agreement-generator-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.agreement-span-full { grid-column: 1 / -1; }
+.agreement-generator-activities,
+.agreement-generator-clauses {
+  min-width: 0;
+  margin: 0;
+  padding: 13px;
+  border: 1px solid #e5eae2;
+  border-radius: 12px;
+  background: #fcfcf8;
+}
+.agreement-generator-activities legend,
+.agreement-generator-clauses legend { padding: 0 6px; color: #465844; font-size: 11px; font-weight: 800; }
+.agreement-generator-activities > div,
+.agreement-generator-clauses > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+}
+.agreement-generator-activities label,
+.agreement-generator-clauses label {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  color: #5e6c5e;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.agreement-generator-activities input,
+.agreement-generator-clauses input { width: 15px; height: 15px; flex: none; margin-top: 1px; accent-color: #477a58; }
+.agreement-generator-preview { display: grid; gap: 8px; }
+.agreement-generator-preview > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.agreement-generator-preview strong { color: #465744; font-size: 12px; }
+.agreement-generator-preview span { color: #8a9487; font-size: 10px; }
+.agreement-generator-preview textarea { min-height: 220px !important; font-family: Georgia, "Times New Roman", serif !important; line-height: 1.75 !important; }
+.agreement-generator-note { padding: 10px 12px; border-radius: 9px; background: #f7f1e4; color: #806b49; font-size: 10px; line-height: 1.55; }
+.public-agreement-profile {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.public-agreement-profile div { display: grid; gap: 3px; min-width: 0; padding: 9px 10px; border: 1px solid #ecefe8; border-radius: 9px; background: #fbfcf8; }
+.public-agreement-profile span { color: #90998e; font-size: 8px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.public-agreement-profile strong { overflow-wrap: anywhere; color: #445545; font-size: 11px; }
+
 .invoice-editor { display: grid; gap: 19px; }
 .invoice-editor-heading { justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #e6ebe3; }
 .invoice-editor-heading .eyebrow { color: #869281; font-size: 9px; letter-spacing: .14em; }
@@ -522,6 +590,14 @@
   .invoice-line-row .document-icon-button { grid-column: 4; grid-row: 1 / span 2; }
   .document-share-link-head { align-items: flex-start; flex-wrap: wrap; }
   .document-share-link-head span { width: 100%; margin-left: 24px; }
+  .agreement-generator-grid { grid-template-columns: minmax(0, 1fr); }
+  .agreement-span-full { grid-column: auto; }
+  .agreement-generator-activities > div,
+  .agreement-generator-clauses > div { grid-template-columns: minmax(0, 1fr); }
+  .agreement-generator-preview > div { align-items: flex-start; flex-direction: column; }
+  .agreement-generator-preview textarea { min-height: 260px !important; }
+  .public-agreement-profile { grid-template-columns: minmax(0, 1fr); }
+  .public-document-form { padding: 18px 17px 22px; }
 }
 
 @media (max-width: 480px) {

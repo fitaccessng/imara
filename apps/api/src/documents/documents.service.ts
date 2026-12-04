@@ -122,13 +122,129 @@ export class DocumentsService {
       });
       clean = { questions };
     } else if (type === PersonalDocumentType.AGREEMENT) {
-      this.assertKeys(value, ['body'], 'content');
+      this.assertKeys(value, ['body', 'agreement'], 'content');
       const body = value.body ?? '';
       if (typeof body !== 'string' || body.length > 30_000) {
         this.badRequest('content.body must be a string of at most 30000 characters');
       }
-      if (requireComplete && !body.trim()) this.badRequest('content.body is required before publishing');
-      clean = { body: body.trim() };
+      if (value.agreement === undefined) {
+        if (requireComplete && !body.trim()) this.badRequest('content.body is required before publishing');
+        clean = { body: body.trim() };
+      } else {
+        this.assertObject(value.agreement, 'content.agreement');
+        const agreement = value.agreement as JsonRecord;
+        this.assertKeys(agreement, [
+          'referenceNumber', 'businessName', 'registrationNumber', 'businessType',
+          'industry', 'businessAddress', 'representativeName', 'representativePosition',
+          'officialEmail', 'officialPhone', 'governingLaw', 'effectiveDate', 'version',
+          'activities', 'clauses', 'authorizedRepresentatives', 'history', 'customTerms',
+        ], 'content.agreement');
+        const textFields: Array<[string, number]> = [
+          ['referenceNumber', 80], ['businessName', 160], ['registrationNumber', 80],
+          ['businessType', 80], ['industry', 80], ['businessAddress', 500],
+          ['representativeName', 120], ['representativePosition', 120],
+          ['officialEmail', 320], ['officialPhone', 50], ['governingLaw', 160],
+          ['effectiveDate', 10], ['version', 20],
+        ];
+        const cleanAgreement: JsonRecord = {};
+        for (const [field, max] of textFields) {
+          const fieldValue = agreement[field] ?? '';
+          if (typeof fieldValue !== 'string' || fieldValue.length > max) {
+            this.badRequest(`content.agreement.${field} must be a string of at most ${max} characters`);
+          }
+          cleanAgreement[field] = fieldValue.trim();
+        }
+        if (requireComplete) {
+          const required = ['referenceNumber', 'businessName', 'businessType', 'industry', 'businessAddress', 'representativeName', 'representativePosition', 'officialEmail', 'effectiveDate'];
+          if (required.some((field) => !(cleanAgreement[field] as string).trim())) {
+            this.badRequest('Complete all required business agreement fields before publishing');
+          }
+          const email = cleanAgreement.officialEmail as string;
+          if (!EMAIL_PATTERN.test(email)) this.badRequest('content.agreement.officialEmail must be a valid email address');
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanAgreement.effectiveDate as string)) {
+            this.badRequest('content.agreement.effectiveDate must be a valid YYYY-MM-DD date');
+          }
+        }
+        if (agreement.activities !== undefined) {
+          if (!Array.isArray(agreement.activities) || agreement.activities.length > 30) {
+            this.badRequest('content.agreement.activities is invalid');
+          }
+          const activities = agreement.activities.map((activity) => {
+            if (typeof activity !== 'string' || activity.length > 100) {
+              this.badRequest('Agreement activities must be strings of at most 100 characters');
+            }
+            return activity.trim();
+          });
+          cleanAgreement.activities = activities.filter(Boolean);
+        } else {
+          cleanAgreement.activities = [];
+        }
+        if (agreement.clauses !== undefined) {
+          this.assertObject(agreement.clauses, 'content.agreement.clauses');
+          const clauses: JsonRecord = {};
+          for (const [key, enabled] of Object.entries(agreement.clauses)) {
+            if (!/^[A-Za-z][A-Za-z0-9]{0,40}$/.test(key) || typeof enabled !== 'boolean') {
+              this.badRequest('content.agreement.clauses is invalid');
+            }
+            clauses[key] = enabled;
+          }
+          cleanAgreement.clauses = clauses;
+        } else {
+          cleanAgreement.clauses = {};
+        }
+        if (agreement.authorizedRepresentatives !== undefined) {
+          if (!Array.isArray(agreement.authorizedRepresentatives) || agreement.authorizedRepresentatives.length > 20) {
+            this.badRequest('content.agreement.authorizedRepresentatives must contain at most 20 entries');
+          }
+          cleanAgreement.authorizedRepresentatives = agreement.authorizedRepresentatives.map((representative, index) => {
+            this.assertObject(representative, `content.agreement.authorizedRepresentatives[${index}]`);
+            this.assertKeys(representative, ['id', 'name', 'position', 'email'], `content.agreement.authorizedRepresentatives[${index}]`);
+            const fields: JsonRecord = {};
+            for (const [field, max] of [['id', 80], ['name', 160], ['position', 120], ['email', 320]] as const) {
+              const fieldValue = representative[field] ?? '';
+              if (typeof fieldValue !== 'string' || fieldValue.length > max) {
+                this.badRequest(`content.agreement.authorizedRepresentatives[${index}].${field} is invalid`);
+              }
+              fields[field] = fieldValue.trim();
+            }
+            const email = fields.email as string;
+            if (email && !EMAIL_PATTERN.test(email)) {
+              this.badRequest(`content.agreement.authorizedRepresentatives[${index}].email must be a valid email address`);
+            }
+            return fields;
+          });
+        } else {
+          cleanAgreement.authorizedRepresentatives = [];
+        }
+        if (agreement.history !== undefined) {
+          if (!Array.isArray(agreement.history) || agreement.history.length > 20) {
+            this.badRequest('content.agreement.history must contain at most 20 entries');
+          }
+          cleanAgreement.history = agreement.history.map((entry, index) => {
+            this.assertObject(entry, `content.agreement.history[${index}]`);
+            this.assertKeys(entry, ['version', 'updatedAt', 'summary'], `content.agreement.history[${index}]`);
+            const { version, updatedAt, summary } = entry;
+            if (typeof version !== 'string' || version.length > 20
+              || typeof updatedAt !== 'string' || updatedAt.length > 40 || Number.isNaN(Date.parse(updatedAt))
+              || typeof summary !== 'string' || summary.length > 200) {
+              this.badRequest(`content.agreement.history[${index}] is invalid`);
+            }
+            return { version, updatedAt, summary };
+          });
+        } else {
+          cleanAgreement.history = [];
+        }
+        if (agreement.customTerms !== undefined) {
+          if (typeof agreement.customTerms !== 'string' || agreement.customTerms.length > 5000) {
+            this.badRequest('content.agreement.customTerms must be a string of at most 5000 characters');
+          }
+          cleanAgreement.customTerms = agreement.customTerms.trim();
+        } else {
+          cleanAgreement.customTerms = '';
+        }
+        if (!body.trim() && requireComplete) this.badRequest('Generate the agreement terms before publishing');
+        clean = { body: body.trim(), agreement: cleanAgreement as unknown as JsonRecord };
+      }
     } else {
       this.assertKeys(value, [
         'businessName', 'customerName', 'customerEmail', 'invoiceNumber',
@@ -164,9 +280,10 @@ export class DocumentsService {
           this.badRequest(`content.${field} must be a valid YYYY-MM-DD date`);
         }
       }
+      fields.currency = (fields.currency as string).toUpperCase();
       const currency = fields.currency as string;
       if (requireComplete && !/^[A-Z]{3}$/.test(currency)) {
-        this.badRequest('content.currency must be a three-letter uppercase currency code');
+        this.badRequest('content.currency must be a three-letter currency code');
       }
       const sourceLineItems = value.lineItems ?? [];
       if (!Array.isArray(sourceLineItems) || sourceLineItems.length > 100

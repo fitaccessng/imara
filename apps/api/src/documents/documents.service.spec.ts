@@ -153,7 +153,7 @@ describe('DocumentsService', () => {
       content: {
         businessName: 'Studio', customerName: 'Customer', customerEmail: 'customer@example.com',
         invoiceNumber: 'INV-1', issueDate: '2026-01-01', dueDate: '2026-01-31',
-        currency: 'USD', note: '',
+        currency: 'NGN', note: '',
         lineItems: [{ description: 'Work', quantity: 1, unitPrice: 10 }],
       },
       published: false, publishedAt: null, updatedAt: now, tokenHash: null, revokedAt: null,
