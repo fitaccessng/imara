@@ -1256,7 +1256,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
     const totalPdfPages = pdfPageCount + pdfPagesToAdd;
     return (
       <div className={`office-preview office-pdf-preview${editing ? " is-editing" : ""}`}>
-        <div className="office-preview-toolbar pdf-editor-toolbar">
+        <div className="office-preview-toolbar pdf-editor-toolbar" role="toolbar" aria-label="PDF editing tools">
           {!editing && canEdit && <button className="button button-outline" onClick={() => setEditing(true)}><Pencil size={15} />Add text</button>}
           {editing && <>
             <label htmlFor="pdf-annotation-page">Page</label>
@@ -1295,7 +1295,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   if (spreadsheet && preview?.workbook && activeWorksheet) {
     return (
       <div className="office-preview office-spreadsheet">
-        <div className="office-preview-toolbar">
+        <div className="office-preview-toolbar" role="toolbar" aria-label={extension === "csv" || extension === "tsv" ? "CSV editing tools" : "Spreadsheet editing tools"}>
           <div className="office-sheet-tabs" role="tablist" aria-label="Spreadsheet sheets">
             {preview.workbook.SheetNames.map((sheet) => <button
               key={sheet}
@@ -1489,7 +1489,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   if (preview?.slides) {
     return (
       <div className="office-preview office-slide-preview">
-        <div className="office-preview-toolbar office-slide-toolbar">
+        <div className="office-preview-toolbar office-slide-toolbar" role="toolbar" aria-label="Presentation editing tools">
           {canEdit && (editing
             ? <><button className="button button-green" onClick={() => void savePresentationText()} disabled={busy}><Save size={15} />{busy ? "Saving…" : "Save text"}</button><button className="button button-outline" onClick={() => { setSlideDrafts(preview.slides!.map((slide) => [...slide])); setEditing(false); setHasEdits(false); }} disabled={busy}><X size={15} />Cancel</button></>
             : <button className="button button-outline" onClick={() => { setSlideDrafts(preview.slides!.map((slide) => [...slide])); setEditing(true); setHasEdits(true); }}><Pencil size={15} />Edit text</button>)}
