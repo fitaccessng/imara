@@ -886,7 +886,7 @@ export class AdminService {
     const where: Prisma.PlatformAnnouncementWhereInput = {
       archivedAt: query.archived ? { not: null } : null,
     };
-    const [totalItems, records, emailDeliveryGroups, inAppDeliveryGroups] = await Promise.all([
+    const [totalItems, records] = await Promise.all([
       this.prisma.platformAnnouncement.count({ where }),
       this.prisma.platformAnnouncement.findMany({
         where,
@@ -907,15 +907,22 @@ export class AdminService {
           _count: { select: { deliveries: true } },
         },
       }),
-      this.prisma.platformAnnouncementDelivery.groupBy({
-        by: ['announcementId', 'emailStatus'],
-        _count: { _all: true },
-      }),
-      this.prisma.platformAnnouncementDelivery.groupBy({
-        by: ['announcementId', 'inAppReadAt', 'dismissedAt'],
-        _count: { _all: true },
-      }),
     ]);
+    const announcementIds = records.map(({ id }) => id);
+    const [emailDeliveryGroups, inAppDeliveryGroups] = announcementIds.length
+      ? await Promise.all([
+        this.prisma.platformAnnouncementDelivery.groupBy({
+          by: ['announcementId', 'emailStatus'],
+          where: { announcementId: { in: announcementIds } },
+          _count: { _all: true },
+        }),
+        this.prisma.platformAnnouncementDelivery.groupBy({
+          by: ['announcementId', 'inAppReadAt', 'dismissedAt'],
+          where: { announcementId: { in: announcementIds } },
+          _count: { _all: true },
+        }),
+      ])
+      : [[], []];
     const emailStatusCounts = new Map<string, Record<string, number>>();
     for (const { announcementId, emailStatus, _count } of emailDeliveryGroups) {
       const current = emailStatusCounts.get(announcementId) ?? {};

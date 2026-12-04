@@ -28,6 +28,55 @@ function makeRequest(id = 'admin-id'): PlatformAdminRequest {
 }
 
 describe('AdminService read APIs', () => {
+  it('limits announcement delivery aggregation to the current page', async () => {
+    const records = [{
+      id: 'announcement-1',
+      title: 'Update',
+      body: 'A new feature is available',
+      audience: 'ALL',
+      target: 'AUDIENCE',
+      signupWindowMinutes: null,
+      emailEnabled: false,
+      pushEnabled: false,
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+      archivedAt: null,
+      _count: { deliveries: 3 },
+    }];
+    const deliveryGroupBy = jest.fn(({ by }: { by: string[] }) => Promise.resolve(
+      by.includes('emailStatus')
+        ? [{ announcementId: 'announcement-1', emailStatus: 'NOT_REQUESTED', _count: { _all: 3 } }]
+        : [
+            { announcementId: 'announcement-1', inAppReadAt: null, dismissedAt: null, _count: { _all: 1 } },
+            { announcementId: 'announcement-1', inAppReadAt: new Date(), dismissedAt: null, _count: { _all: 2 } },
+          ],
+    ));
+    const service = new AdminService({
+      platformAdminAuditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-id' }) },
+      platformAnnouncement: {
+        count: jest.fn().mockResolvedValue(1),
+        findMany: jest.fn().mockResolvedValue(records),
+      },
+      platformAnnouncementDelivery: { groupBy: deliveryGroupBy },
+    } as unknown as PrismaService);
+
+    const result = await service.announcements({ page: 1, pageSize: 10, archived: false }, makeRequest());
+
+    expect(deliveryGroupBy).toHaveBeenCalledTimes(2);
+    for (const [args] of deliveryGroupBy.mock.calls) {
+      expect(args).toMatchObject({
+        where: { announcementId: { in: ['announcement-1'] } },
+      });
+    }
+    expect(result).toMatchObject({
+      items: [{
+        id: 'announcement-1',
+        recipientCount: 3,
+        inAppDelivery: { total: 3, unread: 1, read: 2, dismissed: 0 },
+      }],
+      page: { totalItems: 1 },
+    });
+  });
+
   it('lists subscription metadata with plan totals and audited filters', async () => {
     const auditCreate = jest.fn().mockResolvedValue({ id: 'audit-id' });
     const findMany = jest.fn().mockResolvedValue([{
