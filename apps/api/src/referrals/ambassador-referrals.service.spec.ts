@@ -350,6 +350,46 @@ describe('ambassador referral attribution and commission ledger', () => {
     }));
   });
 
+  it('resends an approved affiliate email with the ambassador referral link', async () => {
+    const ambassador = {
+      id: 'ambassador-id',
+      registrationRateNaira: 500n,
+      activationRateNaira: 2500n,
+      applications: [{ id: 'application-id', applicantId: 'applicant-id' }],
+    };
+    const applicationRecord = {
+      id: 'application-id',
+      applicantId: 'applicant-id',
+      status: 'APPROVED',
+      applicant: { id: 'applicant-id', name: 'Partner', email: 'partner@example.com', emailVerifiedAt: new Date() },
+      ambassador: { id: 'ambassador-id', referralCode: 'AMB123ABC', status: 'ACTIVE' },
+    };
+    const mailer = { sendAmbassadorApproval: jest.fn().mockResolvedValue(undefined) };
+    const prisma = {
+      ambassador: { findUnique: jest.fn().mockResolvedValue(ambassador) },
+      ambassadorApplication: { findUnique: jest.fn().mockResolvedValue(applicationRecord) },
+      ambassadorProgramConfig: {
+        upsert: jest.fn().mockResolvedValue({ linkTemplate: 'https://www.useimara.space/register?ref={code}' }),
+      },
+      platformAdminAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const service = new AmbassadorReferralsService(prisma as never, mailer as never);
+
+    await expect(service.resendApprovalEmailByAmbassador('ambassador-id', {
+      platformAdmin: { id: 'admin-id' },
+      ip: '192.0.2.1',
+      get: () => 'test-agent',
+    } as never)).resolves.toEqual({ notificationEmailSent: true });
+
+    expect(mailer.sendAmbassadorApproval).toHaveBeenCalledWith(
+      'partner@example.com',
+      'Partner',
+      'https://www.useimara.space/register?ref=AMB123ABC',
+      '500',
+      '2500',
+    );
+  });
+
   it('does not duplicate an application that is already pending', async () => {
     const pending = { id: 'application-id', status: 'PENDING' };
     const create = jest.fn();

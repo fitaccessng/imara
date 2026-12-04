@@ -555,6 +555,68 @@ export class AmbassadorReferralsService {
     return { ...application, notificationEmailSent };
   }
 
+  async resendApprovalEmailByAmbassador(ambassadorId: string, request: PlatformAdminRequest) {
+    const ambassador = await this.prisma.ambassador.findUnique({
+      where: { id: ambassadorId },
+      select: {
+        id: true,
+        registrationRateNaira: true,
+        activationRateNaira: true,
+        applications: {
+          where: { status: AmbassadorApplicationStatus.APPROVED },
+          take: 1,
+          select: { id: true, applicantId: true },
+        },
+      },
+    });
+    if (!ambassador) throw new NotFoundException('Ambassador not found');
+    const application = ambassador.applications[0];
+    if (!application) {
+      throw new ConflictException('This ambassador has no approved application record');
+    }
+
+    const applicationRecord = await this.prisma.ambassadorApplication.findUnique({
+      where: { id: application.id },
+      include: {
+        applicant: { select: { id: true, name: true, email: true, emailVerifiedAt: true } },
+        ambassador: { select: { id: true, referralCode: true, status: true } },
+      },
+    });
+    if (!applicationRecord) throw new NotFoundException('Ambassador application not found');
+    if (applicationRecord.status !== AmbassadorApplicationStatus.APPROVED) {
+      throw new BadRequestException('Approval email can only be sent for approved applications');
+    }
+    if (!applicationRecord.ambassador) {
+      throw new ConflictException('This approved application has no ambassador profile');
+    }
+
+    const config = await this.config();
+
+    await this.mailer.sendAmbassadorApproval(
+      applicationRecord.applicant.email,
+      applicationRecord.applicant.name,
+      config.linkTemplate.replaceAll('{code}', encodeURIComponent(applicationRecord.ambassador.referralCode)),
+      amount(ambassador.registrationRateNaira),
+      amount(ambassador.activationRateNaira),
+    );
+    await this.prisma.platformAdminAuditLog.create({
+      data: {
+        actorId: request.platformAdmin.id,
+        action: 'admin.ambassadors.application.approved-email.resend',
+        resourceType: 'ambassador-application',
+        resourceId: applicationRecord.id,
+        metadata: {
+          applicantId: applicationRecord.applicantId,
+          applicantEmail: applicationRecord.applicant.email,
+          ambassadorId: applicationRecord.ambassador.id,
+        },
+        ipAddress: request.ip,
+        userAgent: request.get('user-agent') ?? undefined,
+      },
+    });
+    return { notificationEmailSent: true };
+  }
+
   async updateProgram(dto: UpdateAmbassadorProgramDto, request: PlatformAdminRequest) {
     if (dto.linkTemplate !== undefined) {
       try {

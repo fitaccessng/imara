@@ -9,6 +9,7 @@ import {
   ClipboardList,
   ExternalLink,
   Link2Off,
+  Mail,
   Plus,
   Save,
   ShieldAlert,
@@ -271,11 +272,14 @@ export function AmbassadorProgramPage() {
     onSuccess: async (result, variables) => {
       const approvalReview = variables.path.startsWith("/admin/ambassador-applications/")
         && variables.body?.decision === "APPROVED";
-      setNotice(approvalReview
-        ? result.notificationEmailSent === false
-          ? "Application approved, but the congratulations email could not be sent."
-          : "Application approved and congratulations email sent."
-        : "The ambassador programme was updated.");
+      const resendApprovalEmail = variables.path.endsWith('/resend-approval-email');
+      setNotice(resendApprovalEmail
+        ? "Affiliate approval email resent with referral link and instructions."
+        : approvalReview
+          ? result.notificationEmailSent === false
+            ? "Application approved, but the congratulations email could not be sent."
+            : "Application approved and congratulations email sent."
+          : "The ambassador programme was updated.");
       await refreshProgramData();
     },
   });
@@ -596,6 +600,15 @@ export function AmbassadorProgramPage() {
                     <td>
                       <div className="ambassador-row-actions">
                         <button type="button" onClick={() => startEdit(ambassador)}>Edit</button>
+                        <button
+                          type="button"
+                          disabled={actionMutation.isPending}
+                          onClick={() => actionMutation.mutate({
+                            path: `/admin/ambassadors/${ambassador.id}/resend-approval-email`,
+                          })}
+                        >
+                          <Mail size={14} /> Resend approval email
+                        </button>
                         <button type="button" onClick={() => { setSelectedHistory(ambassador); setHistoryPage(1); }}>History</button>
                         <button
                           type="button"

@@ -185,6 +185,15 @@ export class AdminController {
     return this.ambassadorReferrals!.createAmbassador(dto, request);
   }
 
+  @Post('ambassadors/:id/resend-approval-email')
+  @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_UPDATE)
+  resendAmbassadorApprovalEmail(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Req() request: PlatformAdminRequest,
+  ) {
+    return this.ambassadorReferrals!.resendApprovalEmailByAmbassador(id, request);
+  }
+
   @Get('ambassador-applications')
   @RequirePlatformAdminPermission(PlatformAdminPermission.REFERRALS_READ)
   ambassadorApplications(@Query() query: AdminPageQueryDto, @Req() request: PlatformAdminRequest) {
