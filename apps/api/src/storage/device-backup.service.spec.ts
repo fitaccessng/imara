@@ -15,7 +15,7 @@ jest.mock('@nestjs/common', () => {
 });
 
 import { BadRequestException } from '@nestjs/common';
-import { DeviceBackupUploadStatus, StoredFileStatus } from '@prisma/client';
+import { DeviceBackupUploadStatus, Prisma, StoredFileStatus } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { readFile } from 'node:fs/promises';
@@ -441,6 +441,8 @@ describe('DeviceBackupService', () => {
     expect(tx.storedFile.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         userId,
+        workspaceId: null,
+        eventId: null,
         objectKey: `${userId}/device-backup/${createdSessionId}/file`,
         status: StoredFileStatus.READY,
         quotaReserved: false,
@@ -453,6 +455,29 @@ describe('DeviceBackupService', () => {
         storageUsedBytes: { increment: BigInt(bytes.length) },
       },
     }));
+    expect(completed).toBe(true);
+  });
+
+  it('retries finalization after a transient serializable transaction conflict', async () => {
+    state = { ...session, status: DeviceBackupUploadStatus.FINALIZING };
+    partRecords.push({
+      sessionId,
+      partNumber: 0,
+      objectKey: `${userId}/device-backup/${sessionId}/parts/part-0`,
+      sizeBytes: BigInt(bytes.length),
+      contentHash: sha256,
+    });
+    prisma.storedFile.findFirst.mockResolvedValue(file);
+    objects.get.mockImplementation(async () => ({ body: Readable.from([bytes]) }));
+    prisma.$transaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError(
+      'Transaction write conflict',
+      { code: 'P2034', clientVersion: 'test' },
+    ));
+
+    await expect(service.completeUpload(userId, sessionId))
+      .resolves.toMatchObject({ id: file.id, name: 'archive.bin' });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(completed).toBe(true);
   });
 

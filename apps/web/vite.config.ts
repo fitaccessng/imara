@@ -1,10 +1,23 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { sentryVitePlugin } from "@sentry/bundler-plugins/vite";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
+  const buildEnv = loadEnv(mode, process.cwd(), "SENTRY_");
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      ...(mode === "production" && buildEnv.SENTRY_AUTH_TOKEN
+        ? [
+            sentryVitePlugin({
+              org: "imara-wz",
+              project: "imara-web",
+              authToken: buildEnv.SENTRY_AUTH_TOKEN,
+            }),
+          ]
+        : []),
+    ],
     server: {
       port: 5173,
       proxy: {

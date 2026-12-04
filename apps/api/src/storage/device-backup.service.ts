@@ -413,66 +413,84 @@ export class DeviceBackupService {
         throw new BadRequestException('The completed upload does not match its SHA-256 manifest.');
       }
 
-      let finalizedFile;
-      try {
-        finalizedFile = await this.prisma.$transaction(async (tx) => {
-        const current = await tx.deviceBackupUploadSession.findFirst({
-          where: {
-            id: session.id,
-            userId,
-            status: DeviceBackupUploadStatus.FINALIZING,
-            expiresAt: { gt: new Date() },
-          },
-        });
-        if (!current) throw new ConflictException('Upload reservation expired; start another upload.');
-        const subscription = await tx.subscription.updateMany({
-          where: { userId, storageReservedBytes: { gte: current.sizeBytes } },
-          data: {
-            storageReservedBytes: { decrement: current.sizeBytes },
-            storageUsedBytes: { increment: current.sizeBytes },
-          },
-        });
-        if (!subscription.count) throw new Error('Device-backup storage reservation was lost');
-        const file = await tx.storedFile.create({
-          data: {
-            userId,
-            objectKey: current.objectKey,
-            originalName: current.originalName,
-            mimeType: current.mimeType,
-            sizeBytes: current.sizeBytes,
-            status: StoredFileStatus.READY,
-            uploadSource: 'STANDARD',
-            quotaReserved: false,
-            contentHash: current.sha256,
-          },
-          select: {
-            id: true,
-            originalName: true,
-            mimeType: true,
-            sizeBytes: true,
-            folderId: true,
-            createdAt: true,
-            initialContentDraft: true,
-          },
-        });
-        const marked = await tx.deviceBackupUploadSession.updateMany({
-          where: { id: current.id, userId, status: DeviceBackupUploadStatus.FINALIZING },
-          data: { status: DeviceBackupUploadStatus.COMPLETED, storedFileId: file.id },
-        });
-        if (!marked.count) throw new ConflictException('Upload completion raced with another request.');
-        await tx.deviceBackupUploadArtifact.deleteMany({
-          where: { sessionId: current.id, objectKey: current.objectKey },
-        });
-        return file;
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-      } catch (error) {
-        const current = await this.getOwnedSession(userId, sessionId);
-        if (current.status === DeviceBackupUploadStatus.COMPLETED) {
-          const existing = await this.getCompletedFile(userId, current.storedFileId);
-          return this.fileResponse(existing);
+      let finalizedFile: {
+        id: string;
+        originalName: string;
+        mimeType: string;
+        sizeBytes: bigint;
+        folderId: string | null;
+        createdAt: Date;
+        initialContentDraft: boolean;
+      } | undefined;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          finalizedFile = await this.prisma.$transaction(async (tx) => {
+            const current = await tx.deviceBackupUploadSession.findFirst({
+              where: {
+                id: session.id,
+                userId,
+                status: DeviceBackupUploadStatus.FINALIZING,
+                expiresAt: { gt: new Date() },
+              },
+            });
+            if (!current) throw new ConflictException('Upload reservation expired; start another upload.');
+            const subscription = await tx.subscription.updateMany({
+              where: { userId, storageReservedBytes: { gte: current.sizeBytes } },
+              data: {
+                storageReservedBytes: { decrement: current.sizeBytes },
+                storageUsedBytes: { increment: current.sizeBytes },
+              },
+            });
+            if (!subscription.count) throw new ConflictException('Upload storage reservation is no longer available.');
+            const file = await tx.storedFile.create({
+              data: {
+                userId,
+                workspaceId: null,
+                eventId: null,
+                objectKey: current.objectKey,
+                originalName: current.originalName,
+                mimeType: current.mimeType,
+                sizeBytes: current.sizeBytes,
+                status: StoredFileStatus.READY,
+                uploadSource: 'STANDARD',
+                quotaReserved: false,
+                contentHash: current.sha256,
+              },
+              select: {
+                id: true,
+                originalName: true,
+                mimeType: true,
+                sizeBytes: true,
+                folderId: true,
+                createdAt: true,
+                initialContentDraft: true,
+              },
+            });
+            const marked = await tx.deviceBackupUploadSession.updateMany({
+              where: { id: current.id, userId, status: DeviceBackupUploadStatus.FINALIZING },
+              data: { status: DeviceBackupUploadStatus.COMPLETED, storedFileId: file.id },
+            });
+            if (!marked.count) throw new ConflictException('Upload completion raced with another request.');
+            await tx.deviceBackupUploadArtifact.deleteMany({
+              where: { sessionId: current.id, objectKey: current.objectKey },
+            });
+            return file;
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+          break;
+        } catch (error) {
+          const current = await this.getOwnedSession(userId, sessionId);
+          if (current.status === DeviceBackupUploadStatus.COMPLETED) {
+            const existing = await this.getCompletedFile(userId, current.storedFileId);
+            return this.fileResponse(existing);
+          }
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+            if (attempt < 2) continue;
+            throw new ConflictException('Storage is busy. Please retry the upload.');
+          }
+          throw error;
         }
-        throw error;
       }
+      if (!finalizedFile) throw new ConflictException('Storage is busy. Please retry the upload.');
 
       await this.removePartsBestEffort(session);
       return this.fileResponse(finalizedFile);

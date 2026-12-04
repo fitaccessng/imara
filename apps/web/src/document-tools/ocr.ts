@@ -3,6 +3,11 @@ export interface OcrProgress {
   percent: number;
 }
 
+export interface OcrImage {
+  file: File;
+  label: string;
+}
+
 const MAX_PDF_PAGES = 20;
 const MAX_RENDER_EDGE = 2200;
 const MAX_TEXT_CHARACTERS = 100_000;
@@ -14,6 +19,41 @@ function ensureTextFits(text: string) {
     throw new Error("The recognised text is too long to store as one search index. Try a shorter document.");
   }
   return normalized;
+}
+
+export async function extractImageBatchText(
+  images: OcrImage[],
+  onProgress: (progress: OcrProgress) => void,
+): Promise<string> {
+  if (!images.length) throw new Error("Add at least one page before starting text recognition.");
+
+  let currentImage = 0;
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker("eng", 1, {
+    logger: (message) => {
+      if (message.status !== "recognizing text") return;
+      const percent = Math.min(95, 5 + Math.round(((currentImage + message.progress) / images.length) * 90));
+      onProgress({
+        label: `Recognising page ${currentImage + 1} of ${images.length}…`,
+        percent,
+      });
+    },
+  });
+  try {
+    const pages: string[] = [];
+    for (currentImage = 0; currentImage < images.length; currentImage += 1) {
+      onProgress({
+        label: `Recognising page ${currentImage + 1} of ${images.length}…`,
+        percent: Math.min(95, 5 + Math.round((currentImage / images.length) * 90)),
+      });
+      const { data } = await worker.recognize(images[currentImage].file);
+      if (data.text.trim()) pages.push(`${images[currentImage].label}\n${data.text.trim()}`);
+    }
+    onProgress({ label: "Preparing searchable text…", percent: 98 });
+    return ensureTextFits(pages.join("\n\n"));
+  } finally {
+    await worker.terminate();
+  }
 }
 
 function extensionOf(name: string) {

@@ -98,12 +98,12 @@ function WorkspaceLoadError({ error, retry }: { error: unknown; retry: () => voi
   );
 }
 
-function CreateWorkspaceCard() {
+function CreateWorkspaceCard({ additional = false }: { additional?: boolean }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [searchParams, setSearchParams] = useSearchParams();
 
   async function createWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -120,9 +120,7 @@ function CreateWorkspaceCard() {
         body: JSON.stringify({ name: workspaceName }),
       });
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-      const next = new URLSearchParams(searchParams);
-      next.set("workspace", workspace.id);
-      setSearchParams(next);
+      navigate(`/workspace?workspace=${encodeURIComponent(workspace.id)}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to create the workspace.");
     } finally {
@@ -134,8 +132,10 @@ function CreateWorkspaceCard() {
     <section className="workspace-empty-card">
       <div className="workspace-empty-mark"><Users size={20} /></div>
       <span className="eyebrow">BUSINESS WORKSPACE</span>
-      <h2>Bring your team into one secure space.</h2>
-      <p>Create a dedicated workspace to invite colleagues and decide exactly which folders they can access.</p>
+      <h2>{additional ? "Add another business workspace." : "Bring your team into one secure space."}</h2>
+      <p>{additional
+        ? "Keep another business, team, or project in its own secure space."
+        : "Create a dedicated workspace to invite colleagues and decide exactly which folders they can access."}</p>
       <form className="workspace-create-form" onSubmit={(event) => void createWorkspace(event)}>
         <label className="field"><span>Business name</span><input value={name} onChange={(event) => setName(event.target.value)} maxLength={160} placeholder="e.g. Imara Studio" /></label>
         {error && <p className="form-alert" role="alert">{error}</p>}
@@ -148,6 +148,10 @@ function CreateWorkspaceCard() {
 export function WorkspaceTeamPage() {
   const { workspacesQuery, workspaces, workspace, selectWorkspace } = useWorkspaceScope();
   const queryClient = useQueryClient();
+  const subscriptionQuery = useQuery({
+    queryKey: ["subscription"],
+    queryFn: () => apiRequest<{ plan: string }>("/subscription"),
+  });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL");
   const [actionError, setActionError] = useState("");
@@ -163,6 +167,8 @@ export function WorkspaceTeamPage() {
     queryFn: () => apiRequest<WorkspaceInvitation[]>(`/workspaces/${workspace?.id}/invitations`),
     enabled: Boolean(workspace && (workspace.role === "OWNER" || workspace.role === "ADMIN")),
   });
+  const isPaidPlan = ["pro", "business"].includes(subscriptionQuery.data?.plan ?? "");
+  const ownsWorkspace = workspaces.some((item) => item.role === "OWNER");
 
   if (workspacesQuery.isLoading) return <PageLoading />;
   if (workspacesQuery.isError) return <WorkspaceLoadError error={workspacesQuery.error} retry={() => void workspacesQuery.refetch()} />;
@@ -230,7 +236,14 @@ export function WorkspaceTeamPage() {
         eyebrow="BUSINESS · PEOPLE"
         title="Your team"
         subtitle="Manage who belongs here and the work they can reach."
-        action={<Link className="button button-green" to={workspaceHref("/workspace/team/invite", workspace.id)}><UserPlus size={15} /> Invite a teammate</Link>}
+        action={(
+          <>
+            {(subscriptionQuery.isError || isPaidPlan || !ownsWorkspace) && (
+              <Link className="button button-outline" to="/workspace/create"><Plus size={15} /> {ownsWorkspace ? "Create another business" : "Create business workspace"}</Link>
+            )}
+            <Link className="button button-green" to={workspaceHref("/workspace/team/invite", workspace.id)}><UserPlus size={15} /> Invite a teammate</Link>
+          </>
+        )}
       />
       {membersQuery.isError && <WorkspaceLoadError error={membersQuery.error} retry={() => void membersQuery.refetch()} />}
       {invitationsQuery.isError && <WorkspaceLoadError error={invitationsQuery.error} retry={() => void invitationsQuery.refetch()} />}
@@ -301,6 +314,33 @@ export function WorkspaceTeamPage() {
       <p className="workspace-note"><LockKeyhole size={13} /> Folder permissions are enforced by the server, not just hidden in this dashboard.</p>
     </div>
   );
+}
+
+export function WorkspaceCreatePage() {
+  const { workspacesQuery, workspaces } = useWorkspaceScope();
+  const subscriptionQuery = useQuery({
+    queryKey: ["subscription"],
+    queryFn: () => apiRequest<{ plan: string }>("/subscription"),
+  });
+
+  if (workspacesQuery.isLoading || subscriptionQuery.isLoading) return <PageLoading />;
+  if (workspacesQuery.isError) return <WorkspaceLoadError error={workspacesQuery.error} retry={() => void workspacesQuery.refetch()} />;
+  if (subscriptionQuery.isError) {
+    return <WorkspaceLoadError error={subscriptionQuery.error} retry={() => void subscriptionQuery.refetch()} />;
+  }
+  const ownedWorkspaceCount = workspaces.filter((workspace) => workspace.role === "OWNER").length;
+  if (ownedWorkspaceCount > 0 && !["pro", "business"].includes(subscriptionQuery.data?.plan ?? "")) {
+    return (
+      <section className="workspace-empty-card">
+        <div className="workspace-empty-mark"><LockKeyhole size={19} /></div>
+        <span className="eyebrow">BUSINESS WORKSPACE</span>
+        <h2>Upgrade to add another business.</h2>
+        <p>PRO and BUSINESS subscriptions include creating additional business workspaces.</p>
+        <Link className="button button-green" to="/billing/plans">View plans <ArrowRight size={15} /></Link>
+      </section>
+    );
+  }
+  return <CreateWorkspaceCard additional={ownedWorkspaceCount > 0} />;
 }
 
 function MetricCard({ label, value, icon, accent = "navy" }: { label: string; value: number; icon?: ReactNode; accent?: string }) {

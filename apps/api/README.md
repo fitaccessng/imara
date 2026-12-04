@@ -412,7 +412,12 @@ session is scoped to its owner; idempotency keys make session creation safe to r
 Finalization verifies the part sequence and sizes, assembled size, and SHA-256 before
 converting reserved bytes to used bytes. A periodic cleanup releases expired
 reservations and retries temporary-object deletion. Duplicate checks only consider
-ready, nondeleted personal files belonging to the signed-in user.
+ready, nondeleted personal files belonging to the signed-in user. The completed backup
+object is stored in the configured IMARA object-storage provider and indexed in the
+owner's personal space (not on the phone, in a workspace, or in event storage). The API
+uses a temporary server-side file only while assembling and verifying upload parts; that
+temporary file is removed after finalization. The phone may retain its original source
+files and resumable-upload metadata, but those are not the stored backup copy.
 
 | Method | Route | Request / response |
 |---|---|---|

@@ -23,6 +23,7 @@ import {
   MessageCircle,
   Menu,
   PartyPopper,
+  Plus,
   Search,
   Settings,
   ShieldCheck,
@@ -239,7 +240,16 @@ export function AppShell({ children }: { children: ReactNode }) {
     queryKey: ["workspaces"],
     queryFn: () => apiRequest<Workspace[]>("/workspaces"),
   });
+  const subscriptionQuery = useQuery({
+    queryKey: ["subscription"],
+    queryFn: () => apiRequest<{ plan: string }>("/subscription"),
+  });
   const businessWorkspaces = workspacesQuery.data ?? [];
+  const ownsBusinessWorkspace = businessWorkspaces.some((workspace) => workspace.role === "OWNER");
+  const canCreateBusinessWorkspace =
+    subscriptionQuery.isError ||
+    !ownsBusinessWorkspace ||
+    ["pro", "business"].includes(subscriptionQuery.data?.plan ?? "");
   useEffect(() => {
     if (!user || !workspacesQuery.data || workspacesQuery.isError) return;
     let running = true;
@@ -574,6 +584,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <NavLink to={businessHref("/workspace/chat")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
               <MessageCircle size={17} strokeWidth={1.8} /><span>Team chat</span>
             </NavLink>
+            {canCreateBusinessWorkspace && (
+              <NavLink to="/workspace/create" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
+                <Plus size={17} strokeWidth={1.8} /><span>{ownsBusinessWorkspace ? "Create another business" : "Create business workspace"}</span>
+              </NavLink>
+            )}
           </>}
         </nav>
         {businessWorkspace && (businessWorkspace.role === "OWNER" || businessWorkspace.role === "ADMIN") && <>

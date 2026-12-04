@@ -1,8 +1,11 @@
 import { lazy, Suspense } from "react";
+import * as Sentry from "@sentry/react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "./auth/AuthProvider";
 import { LandingPage } from "./pages/LandingPage";
 import { AppShell } from "./components/AppShell";
+
+const SentryRoutes = Sentry.wrapReactRouterRouting(Routes);
 
 const AuthPage = lazy(() => import("./pages/AuthPages").then((pages) => ({ default: pages.AuthPage })));
 const ForgotPasswordPage = lazy(() => import("./pages/AuthPages").then((pages) => ({ default: pages.ForgotPasswordPage })));
@@ -48,6 +51,7 @@ const WorkspaceMemberPage = lazy(() => import("./workspaces/WorkspaceAdminPages"
 const WorkspacePermissionsPage = lazy(() => import("./workspaces/WorkspaceAdminPages").then((pages) => ({ default: pages.WorkspacePermissionsPage })));
 const WorkspaceRolesPage = lazy(() => import("./workspaces/WorkspaceAdminPages").then((pages) => ({ default: pages.WorkspaceRolesPage })));
 const WorkspaceTeamPage = lazy(() => import("./workspaces/WorkspaceAdminPages").then((pages) => ({ default: pages.WorkspaceTeamPage })));
+const WorkspaceCreatePage = lazy(() => import("./workspaces/WorkspaceAdminPages").then((pages) => ({ default: pages.WorkspaceCreatePage })));
 const WorkspaceStoragePage = lazy(() => import("./workspaces/WorkspaceStoragePage").then((pages) => ({ default: pages.WorkspaceStoragePage })));
 const WorkspaceChatPage = lazy(() => import("./workspaces/WorkspaceChatPage").then((pages) => ({ default: pages.WorkspaceChatPage })));
 const WorkspaceFileDeliveriesPage = lazy(() => import("./workspaces/WorkspaceFileDeliveriesPage").then((pages) => ({ default: pages.WorkspaceFileDeliveriesPage })));
@@ -109,7 +113,7 @@ function ProtectedRoutes() {
 
   return (
     <AppShell>
-      <Routes>
+      <SentryRoutes>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/dashboard/storage" element={<DashboardPage />} />
         <Route path="/files" element={<FilesPage />} />
@@ -157,6 +161,7 @@ function ProtectedRoutes() {
         <Route path="/workspace" element={<WorkspaceStoragePage />} />
         <Route path="/workspace/shared-folders" element={<WorkspaceStoragePage />} />
         <Route path="/workspace/team" element={<WorkspaceTeamPage />} />
+        <Route path="/workspace/create" element={<WorkspaceCreatePage />} />
         <Route path="/workspace/members" element={<WorkspaceTeamPage />} />
         <Route path="/workspace/team/invite" element={<WorkspaceInvitePage />} />
         <Route path="/workspace/invite" element={<WorkspaceInvitePage />} />
@@ -166,7 +171,7 @@ function ProtectedRoutes() {
         <Route path="/workspace/activity" element={<WorkspaceActivityPage />} />
         <Route path="/workspace/roles" element={<WorkspaceRolesPage />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
+      </SentryRoutes>
     </AppShell>
   );
 }
@@ -183,7 +188,7 @@ export function App() {
   return (
     <>
       <Suspense fallback={<main className="full-state"><span className="loader" />Opening page…</main>}>
-        <Routes>
+        <SentryRoutes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/about" element={<AboutPage />} />
@@ -214,7 +219,7 @@ export function App() {
         <Route path="/request/:token" element={<PublicFileRequestPage />} />
         <Route path="/form/:token" element={<PublicFormPage />} />
         <Route path="/*" element={<ProtectedRoutes />} />
-        </Routes>
+        </SentryRoutes>
       </Suspense>
       {sessionExpired && (
         <div className="session-expired-backdrop">

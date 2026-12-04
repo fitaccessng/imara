@@ -1,5 +1,7 @@
+import "./instrument";
 import React from "react";
 import ReactDOM from "react-dom/client";
+import * as Sentry from "@sentry/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthProvider";
@@ -53,7 +55,16 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <AuthProvider>
-          <App />
+          <Sentry.ErrorBoundary
+            fallback={
+              <main className="full-state" role="alert">
+                <h1>Something went wrong</h1>
+                <p>IMARA recorded the error. Please reload the page and try again.</p>
+              </main>
+            }
+          >
+            <App />
+          </Sentry.ErrorBoundary>
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
 import { apiRequest } from "../../lib/api";
 import { PlanLimitMessage } from "../../components/PlanLimitMessage";
+import { extractImageBatchText, type OcrProgress } from "../../document-tools/ocr";
 import { deleteScanDraft, loadScanDraft, saveScanDraft, type ScanPage } from "./scanDraft";
 
 const MAX_SCAN_PAGES = 100;
@@ -89,6 +90,7 @@ export function ScannerHomePage() {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [previewUrl, setPreviewUrl] = useState("");
@@ -217,10 +219,35 @@ export function ScannerHomePage() {
     try {
       const baseName = documentName.trim().replace(/[\\/]/g, "-") || "Scanned document";
       const name = baseName.toLowerCase().endsWith(".pdf") ? baseName : `${baseName}.pdf`;
+      let recognizedText: string | null = null;
+      let ocrWarning = "";
+      try {
+        recognizedText = await extractImageBatchText(
+          pages.map((page, index) => ({
+            file: new File([page.blob], page.name, { type: page.blob.type || "image/jpeg" }),
+            label: `Page ${index + 1}`,
+          })),
+          setOcrProgress,
+        );
+      } catch (reason) {
+        ocrWarning = reason instanceof Error ? reason.message : "Text recognition could not be completed.";
+      }
+
       const body = new FormData();
       body.append("file", new File([previewBlob], name, { type: "application/pdf" }));
       if (folderId) body.append("folderId", folderId);
-      await apiRequest("/files/scan", { method: "POST", body, signal: controller.signal });
+      const savedFile = await apiRequest<{ id: string }>("/files/scan", { method: "POST", body, signal: controller.signal });
+      if (recognizedText) {
+        try {
+          await apiRequest(`/files/${savedFile.id}/ocr-text`, {
+            method: "PUT",
+            body: JSON.stringify({ text: recognizedText }),
+            signal: controller.signal,
+          });
+        } catch (reason) {
+          ocrWarning = reason instanceof Error ? reason.message : "Recognised text could not be saved.";
+        }
+      }
       await deleteScanDraft(user!.id);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["storage-files"] }),
@@ -228,12 +255,18 @@ export function ScannerHomePage() {
       ]);
       setPages([]);
       setPreviewBlob(null);
-      setNotice("Your scanned PDF was saved to My Files.");
+      setNotice(
+        ocrWarning
+          ? "Your scanned PDF was saved to My Files, but OCR could not be completed."
+          : "Your scanned PDF was saved to My Files and is searchable with OCR.",
+      );
+      if (ocrWarning) setError(ocrWarning);
     } catch (reason) {
       if (controller.signal.aborted) return;
       setError(reason instanceof Error ? reason.message : "Could not save the scanned PDF.");
     } finally {
       uploadController.current = null;
+      setOcrProgress(null);
       setSaving(false);
     }
   }
@@ -270,6 +303,12 @@ export function ScannerHomePage() {
       )}
       {uploadPolicyQuery.isError && <p className="form-alert" role="alert">Your upload limit could not be checked. Refresh the page before uploading.</p>}
       {notice && <p className="document-scanner-notice" role="status"><CheckCircle2 size={17} />{notice} <Link to="/files">Open My Files</Link></p>}
+      {saving && ocrProgress && (
+        <p className="document-scanner-notice" role="status">
+          <LoaderCircle className="document-scanner-spin" size={16} />
+          {ocrProgress.label} ({ocrProgress.percent}%)
+        </p>
+      )}
 
       {!ready ? (
         <div className="document-scanner-loading"><LoaderCircle className="document-scanner-spin" size={20} />Restoring your scan draft…</div>
@@ -309,7 +348,7 @@ export function ScannerHomePage() {
                 <div className="document-scanner-save">
                   <button type="button" className="button button-green" disabled={saving || !previewBlob || busy || !uploadPolicyReady} onClick={() => void uploadPdf()}>
                     {saving ? <LoaderCircle className="document-scanner-spin" size={16} /> : <Save size={16} />}
-                    {saving ? "Saving PDF…" : folderId ? "Save PDF to this folder" : "Save PDF to My Files"}
+                    {saving ? ocrProgress ? "Recognising and saving…" : "Saving PDF…" : folderId ? "OCR and save PDF to this folder" : "OCR and save PDF to My Files"}
                   </button>
                   {saving && <button type="button" className="button button-outline" onClick={() => uploadController.current?.abort()}>Cancel upload</button>}
                   <button type="button" className="document-scanner-clear" disabled={saving || busy} onClick={() => void clearScan()}>Clear scan</button>
