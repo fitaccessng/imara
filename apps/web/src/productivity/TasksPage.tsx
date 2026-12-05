@@ -17,7 +17,7 @@ import { PageShell } from "../pages/PageShell";
 import { apiRequest } from "../lib/api";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
 import type { WorkspaceMember } from "../workspaces/types";
-import { fileLabel, type ProductivityFile, type Task, type TaskStatus } from "./types";
+import { fileLabel, type ProductivityFile, type Task, type TaskStatus, type TaskUrgency } from "./types";
 import "./mobileCreateForms.css";
 
 type TaskDraft = {
@@ -25,6 +25,7 @@ type TaskDraft = {
   title: string;
   description: string;
   status: TaskStatus;
+  urgency: TaskUrgency;
   progress: number;
   dueAt: string;
   assigneeUserId: string;
@@ -63,6 +64,12 @@ const STATUS_META: Record<
   },
 };
 
+const URGENCY_META: Record<TaskUrgency, { label: string; className: string; dotClassName: string }> = {
+  LOW: { label: "Low", className: "bg-sky-50 text-sky-700 ring-1 ring-sky-200", dotClassName: "bg-sky-500" },
+  NORMAL: { label: "Normal", className: "bg-slate-100 text-slate-700 ring-1 ring-slate-200", dotClassName: "bg-slate-400" },
+  HIGH: { label: "High", className: "bg-rose-50 text-rose-800 ring-1 ring-rose-200", dotClassName: "bg-rose-500" },
+};
+
 const statuses: Array<{ value: TaskStatus; label: string }> = [
   { value: "TODO", label: "Not started" },
   { value: "IN_PROGRESS", label: "In progress" },
@@ -99,6 +106,7 @@ function emptyDraft(): TaskDraft {
     title: "",
     description: "",
     status: "TODO",
+    urgency: "NORMAL",
     progress: 0,
     dueAt: "",
     assigneeUserId: "",
@@ -162,6 +170,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
         title: value.title.trim(),
         description: value.description.trim() || null,
         status: value.status,
+        urgency: value.urgency,
         progress: value.progress,
         dueAt: value.dueAt ? new Date(value.dueAt).toISOString() : null,
         fileIds: value.fileIds,
@@ -196,6 +205,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
       title: task.title,
       description: task.description ?? "",
       status: task.status,
+      urgency: task.urgency,
       progress: task.progress,
       dueAt: localDate(task.dueAt),
       assigneeUserId: activeMembers.find((member) => member.user.id === task.assignee?.user.id)?.user.id ?? "",
@@ -383,6 +393,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                     {filteredTasks.map((task) => {
                       const meta = STATUS_META[task.status];
                       const dueMeta = taskDueMeta(task);
+                      const urgencyMeta = URGENCY_META[task.urgency ?? "NORMAL"];
                       const isSelected = draft?.id === task.id;
                       const isDone = task.status === "DONE";
 
@@ -440,6 +451,10 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                                   className={`inline-flex items-center rounded-full px-2.5 py-1 ${meta.badgeClass}`}
                                 >
                                   {meta.label}
+                                </span>
+                                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 ${urgencyMeta.className}`}>
+                                  <span className={`h-1.5 w-1.5 rounded-full ${urgencyMeta.dotClassName}`} />
+                                  {urgencyMeta.label} urgency
                                 </span>
 
                                 {task.dueAt && dueMeta && (
@@ -589,6 +604,35 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                             }`}
                           >
                             {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-sm font-medium text-[#09294b]">Urgency</span>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1.5">
+                      {(["LOW", "NORMAL", "HIGH"] as TaskUrgency[]).map((urgency) => {
+                        const meta = URGENCY_META[urgency];
+                        const selected = draft.urgency === urgency;
+                        return (
+                          <button
+                            key={urgency}
+                            type="button"
+                            onClick={() => setDraft({ ...draft, urgency })}
+                            className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                              selected
+                                ? urgency === "HIGH"
+                                  ? "bg-rose-600 text-white shadow-sm"
+                                  : urgency === "LOW"
+                                    ? "bg-sky-600 text-white shadow-sm"
+                                    : "bg-[#09294b] text-white shadow-sm"
+                                : "text-slate-600 hover:bg-white/70 hover:text-[#09294b]"
+                            }`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${selected ? "bg-white" : meta.dotClassName}`} />
+                            {meta.label}
                           </button>
                         );
                       })}

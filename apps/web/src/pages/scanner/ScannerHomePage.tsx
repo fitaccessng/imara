@@ -291,7 +291,7 @@ export function ScannerHomePage() {
         <div>
           <span className="eyebrow">PERSONAL WORKSPACE · SCANNER</span>
           <h1>Make a document<br /><em>of the pages.</em></h1>
-          <p>Photograph paper pages and build a PDF. Your draft stays on this device while you move around the app.</p>
+          <p>Photograph paper pages, recognise text, and save a searchable PDF directly to My Files. OCR runs on this device for privacy.</p>
         </div>
         <div className="document-scanner-stamp"><FileText size={25} /><span>IMAGE TO PDF</span><strong>01—100</strong></div>
       </header>
@@ -370,7 +370,7 @@ export function ScannerHomePage() {
                 <span>{pages.length ? "Preparing your PDF preview…" : "Add a page to see the preview."}</span>
               </div>
             )}
-            <p className="document-scanner-preview-foot">Your draft is stored privately in this browser until you save or clear it.</p>
+            <p className="document-scanner-preview-foot">The draft is stored temporarily in this browser. Saving uploads the PDF and searchable OCR text to your IMARA files.</p>
           </section>
         </div>
       )}

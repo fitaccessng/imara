@@ -2,17 +2,31 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  Archive,
   ArrowLeft,
   Check,
   FilePlus2,
   FileText,
   LoaderCircle,
+  Bold,
+  Copy,
+  Grid2X2,
+  Italic,
+  Link,
+  List,
+  ListChecks,
+  ListOrdered,
   Mic,
   Paperclip,
+  Pin,
+  PinOff,
   Plus,
   Search,
+  Star,
   Square,
   Trash2,
+  Underline,
+  ArchiveRestore,
 } from "lucide-react";
 import { PageShell } from "../pages/PageShell";
 import { apiRequest } from "../lib/api";
@@ -29,6 +43,10 @@ interface Note {
   id: string;
   title: string;
   body: string;
+  isFavorite: boolean;
+  isPinned: boolean;
+  isArchived: boolean;
+  deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
   attachments: ProductivityAttachment[];
@@ -61,6 +79,8 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
   const { workspaces, workspace, workspacesQuery, selectWorkspace } = useWorkspaceScope();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [noteFilter, setNoteFilter] = useState<"all" | "recent" | "favourites" | "pinned" | "archived" | "trash">("all");
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [feedback, setFeedback] = useState("");
   const [dictating, setDictating] = useState(false);
@@ -69,14 +89,22 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
   const [dictationStatus, setDictationStatus] = useState("");
   const dictationSession = useRef<DictationSession | null>(null);
   const dictationAbort = useRef<AbortController | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const [autosaveState, setAutosaveState] = useState<"saved" | "saving" | "idle">("idle");
 
   const scopeId = shared ? workspace?.id : null;
   const notesPath = shared ? `/workspaces/${scopeId}/notes` : "/notes";
   const filesPath = shared ? `/workspaces/${scopeId}/storage` : "/files";
 
   const notesQuery = useQuery({
-    queryKey: ["productivity-notes", scopeId ?? "personal"],
-    queryFn: () => apiRequest<Note[]>(notesPath),
+    queryKey: ["productivity-notes", scopeId ?? "personal", noteFilter],
+    queryFn: () => apiRequest<Note[]>(
+      noteFilter === "trash"
+        ? `${notesPath}?trash=true`
+        : noteFilter === "archived"
+          ? `${notesPath}?archived=true`
+          : notesPath,
+    ),
     enabled: !shared || Boolean(scopeId),
   });
 
@@ -87,12 +115,20 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
   });
 
   const notes = useMemo(() => {
-    const allNotes = notesQuery.data ?? [];
+    let allNotes = (notesQuery.data ?? []).filter((note) =>
+      noteFilter === "trash" ? Boolean(note.deletedAt) : !note.deletedAt,
+    );
+    if (noteFilter === "favourites") allNotes = allNotes.filter((note) => note.isFavorite);
+    if (noteFilter === "pinned") allNotes = allNotes.filter((note) => note.isPinned);
+    if (noteFilter === "recent") {
+      const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      allNotes = allNotes.filter((note) => new Date(note.updatedAt).getTime() >= weekAgo);
+    }
     const term = search.trim().toLowerCase();
     return term
       ? allNotes.filter((note) => `${note.title}\n${note.body}`.toLowerCase().includes(term))
       : allNotes;
-  }, [notesQuery.data, search]);
+  }, [notesQuery.data, search, noteFilter]);
 
   const selectedNote = draft?.id ? notes.find((note) => note.id === draft.id) : undefined;
   const dirty = isDirty(draft);
@@ -139,6 +175,55 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
     },
   });
 
+  const updateNoteMutation = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Partial<Pick<Note, "isFavorite" | "isPinned" | "isArchived">> }) =>
+      apiRequest<Note>(`${notesPath}/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["productivity-notes", scopeId ?? "personal"] });
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: (id: string) => apiRequest<Note>(`${notesPath}/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["productivity-notes", scopeId ?? "personal"] });
+      setFeedback("Note restored.");
+    },
+  });
+
+  const duplicateMutation = useMutation({
+    mutationFn: async (note: Note) => apiRequest<Note>(notesPath, {
+      method: "POST",
+      body: JSON.stringify({
+        title: `${note.title || "Untitled note"} (Copy)`.slice(0, 120),
+        body: note.body,
+        isFavorite: false,
+        isPinned: false,
+        isArchived: false,
+        fileIds: note.attachments.map(({ fileId }) => fileId),
+      }),
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["productivity-notes", scopeId ?? "personal"] });
+      setFeedback("Note duplicated.");
+    },
+  });
+
+  useEffect(() => {
+    if (!draft || dictating || dictationBusy) return;
+    if (!draft.title.trim() || !draft.body.trim()) return;
+    if (!dirty) return;
+    setAutosaveState("saving");
+    const timer = window.setTimeout(() => {
+      saveMutation.mutate(draft);
+      setAutosaveState("saved");
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [draft, dictating, dictationBusy, dirty]);
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
       apiRequest<void>(`${notesPath}/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -176,6 +261,20 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
       originalBody: note.body,
       originalFileIds: fileIds,
     });
+  }
+
+  function formatEditor(command: string, value?: string) {
+    editorRef.current?.focus();
+    document.execCommand(command, false, value);
+    if (editorRef.current) {
+      setDraft((current) => current ? { ...current, body: editorRef.current?.innerHTML ?? current.body } : current);
+    }
+  }
+
+  function insertLink() {
+    const url = window.prompt("Paste a link");
+    if (!url) return;
+    formatEditor("createLink", url);
   }
 
   function startNote() {
@@ -336,8 +435,7 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
             Join a business workspace to create shared notes.
           </div>
         ) : !draft ? (
-          /* Notes History View */
-          <section aria-label="Notes history" className="space-y-4">
+          <section aria-label="Notes dashboard" className="notes-dashboard space-y-5">
             {feedback && (
               <div
                 role="status"
@@ -348,24 +446,34 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
               </div>
             )}
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2.5">
-                <h3 className="text-base font-semibold text-slate-950">History</h3>
-                <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 tabular-nums">
-                  {notes.length}
-                </span>
+            <div className="notes-dashboard-heading">
+              <div>
+                <h2>Notes</h2>
+                <p>Capture your thoughts and ideas.</p>
               </div>
+              <button type="button" onClick={startNote} className="notes-new-button">
+                <Plus size={17} /> New Note
+              </button>
+            </div>
 
-              <label className="flex min-h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-slate-500 transition focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15 sm:w-72">
-                <Search size={16} className="shrink-0 text-slate-400" />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search notes..."
-                  aria-label="Search notes"
-                  className="min-w-0 flex-1 border-0 bg-transparent text-sm text-slate-950 outline-none placeholder:text-slate-400"
-                />
+            <div className="notes-toolbar">
+              <label className="notes-search">
+                <Search size={17} />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search notes" aria-label="Search notes" />
               </label>
+              <div className="notes-view-toggle" aria-label="Notes layout">
+                <button type="button" aria-label="Grid view" aria-pressed={viewMode === "grid"} onClick={() => setViewMode("grid")}><Grid2X2 size={16} /></button>
+                <button type="button" aria-label="List view" aria-pressed={viewMode === "list"} onClick={() => setViewMode("list")}><List size={16} /></button>
+              </div>
+            </div>
+
+            <div className="notes-filter-row" aria-label="Notes filters">
+              {([
+                ["all", "All Notes"], ["recent", "Recent"], ["favourites", "Favourites"],
+                ["pinned", "Pinned"], ["archived", "Archived"], ["trash", "Trash"],
+              ] as const).map(([value, label]) => (
+                <button key={value} type="button" aria-pressed={noteFilter === value} onClick={() => setNoteFilter(value)} className={noteFilter === value ? "is-active" : ""}>{label}</button>
+              ))}
             </div>
 
             {notesQuery.isPending ? (
@@ -391,41 +499,38 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
                 </button>
               </div>
             ) : notes.length ? (
-              <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                {notes.map((note) => (
-                  <button
-                    type="button"
-                    key={note.id}
-                    onClick={() => chooseNote(note)}
-                    className="group flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition hover:bg-slate-50 sm:px-5"
-                  >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80 transition-transform group-hover:scale-105">
-                      <FileText size={16} />
-                    </span>
-
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-slate-950 group-hover:text-emerald-700">
-                        {note.title || "Untitled note"}
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-slate-500">
-                        {note.body}
-                      </span>
-                      <span className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                        <span>Edited {dateLabel(note.updatedAt)}</span>
-                        {note.attachments.length > 0 && (
+              <div className={`notes-card-layout ${viewMode === "list" ? "is-list" : "is-grid"}`}>
+                {notes.map((note) => {
+                  const plainPreview = note.body.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+                  return (
+                    <article key={note.id} className="note-card">
+                      <button type="button" className="note-card-open" onClick={() => chooseNote(note)}>
+                        <div className="note-card-heading">
+                          <h3>{note.title || "Untitled note"}</h3>
+                          {note.isPinned && <Pin size={14} />}
+                        </div>
+                        <p>{plainPreview || "Empty note"}</p>
+                        <div className="note-card-meta">
+                          <span>Edited {dateLabel(note.updatedAt)}</span>
+                          {note.attachments.length > 0 && <span><Paperclip size={12} /> {note.attachments.length}</span>}
+                        </div>
+                      </button>
+                      <div className="note-card-actions">
+                        {note.deletedAt ? (
+                          <button type="button" title="Restore note" onClick={() => restoreMutation.mutate(note.id)}><ArchiveRestore size={15} /></button>
+                        ) : (
                           <>
-                            <span className="text-slate-300">•</span>
-                            <span className="inline-flex items-center gap-1 font-medium text-slate-600">
-                              <Paperclip size={11} className="text-emerald-600" />
-                              {note.attachments.length}{" "}
-                              {note.attachments.length === 1 ? "file" : "files"}
-                            </span>
+                            <button type="button" title={note.isFavorite ? "Remove from favourites" : "Add to favourites"} aria-pressed={note.isFavorite} onClick={() => updateNoteMutation.mutate({ id: note.id, patch: { isFavorite: !note.isFavorite } })}><Star size={15} fill={note.isFavorite ? "currentColor" : "none"} /></button>
+                            <button type="button" title={note.isPinned ? "Unpin note" : "Pin note"} aria-pressed={note.isPinned} onClick={() => updateNoteMutation.mutate({ id: note.id, patch: { isPinned: !note.isPinned } })}>{note.isPinned ? <PinOff size={15} /> : <Pin size={15} />}</button>
+                            <button type="button" title={note.isArchived ? "Unarchive note" : "Archive note"} aria-pressed={note.isArchived} onClick={() => updateNoteMutation.mutate({ id: note.id, patch: { isArchived: !note.isArchived } })}>{note.isArchived ? <ArchiveRestore size={15} /> : <Archive size={15} />}</button>
+                            <button type="button" title="Duplicate note" onClick={() => duplicateMutation.mutate(note)}><Copy size={15} /></button>
+                            <button type="button" title="Move to trash" onClick={() => deleteMutation.mutate(note.id)}><Trash2 size={15} /></button>
                           </>
                         )}
-                      </span>
-                    </span>
-                  </button>
-                ))}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             ) : (
               <div className="flex flex-col items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-14 text-center">
@@ -517,21 +622,37 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
                   />
                 </label>
 
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-700">Content</span>
-                  <textarea
-                    value={draft.body}
-                    onChange={(event) => {
-                      setDraft({ ...draft, body: event.target.value });
+                <div className="notes-rich-editor">
+                  <div className="notes-rich-toolbar" role="toolbar" aria-label="Text formatting">
+                    <button type="button" title="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("bold")}><Bold size={15} /></button>
+                    <button type="button" title="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("italic")}><Italic size={15} /></button>
+                    <button type="button" title="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("underline")}><Underline size={15} /></button>
+                    <span />
+                    <button type="button" title="Heading" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("formatBlock", "H2")}>H2</button>
+                    <button type="button" title="Bullet list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("insertUnorderedList")}><List size={15} /></button>
+                    <button type="button" title="Numbered list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("insertOrderedList")}><ListOrdered size={15} /></button>
+                    <button type="button" title="Checklist" onMouseDown={(event) => event.preventDefault()} onClick={() => formatEditor("insertHTML", '<div>☐ &nbsp;</div>')}><ListChecks size={15} /></button>
+                    <button type="button" title="Add link" onMouseDown={(event) => event.preventDefault()} onClick={insertLink}><Link size={15} /></button>
+                  </div>
+                  <div
+                    ref={editorRef}
+                    className="notes-rich-content"
+                    contentEditable
+                    suppressContentEditableWarning
+                    role="textbox"
+                    aria-multiline="true"
+                    data-placeholder="Start writing…"
+                    dangerouslySetInnerHTML={{ __html: draft.body }}
+                    onBlur={(event) => {
+                      setDraft({ ...draft, body: event.currentTarget.innerHTML });
                       setFeedback("");
                     }}
-                    maxLength={20000}
-                    required
-                    rows={11}
-                    placeholder="Start writing…"
-                    className="w-full resize-y rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 sm:p-4"
+                    onInput={(event) => {
+                      setDraft({ ...draft, body: event.currentTarget.innerHTML });
+                      setFeedback("");
+                    }}
                   />
-                </label>
+                </div>
 
                 {/* Local Model Dictation */}
                 <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
@@ -618,7 +739,9 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
                 {/* Save Footer */}
                 <div className="notes-mobile-editor-footer flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
                   <span className="text-xs text-slate-500" role="status">
-                    {saveMutation.isPending
+                    {autosaveState === "saving"
+                      ? "Saving…"
+                      : saveMutation.isPending
                       ? "Saving…"
                       : saveMutation.isError
                         ? saveMutation.error.message

@@ -1,4 +1,63 @@
+.notes-dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.notes-dashboard-heading h2 { margin: 0; color: #102b46; font-family: Georgia, "Times New Roman", serif; font-size: 34px; font-weight: 600; letter-spacing: -.03em; }
+.notes-dashboard-heading p { margin: 4px 0 0; color: #667085; font-size: 14px; }
+.notes-new-button { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 12px; background: #16834A; padding: 0 16px; color: #fff; font-size: 13px; font-weight: 800; box-shadow: 0 8px 18px rgb(22 131 74 / 16%); }
+.notes-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notes-search { display: flex; width: min(100%, 420px); min-height: 44px; align-items: center; gap: 9px; border: 1px solid #dfe5e1; border-radius: 12px; background: #fff; padding: 0 13px; color: #98a29b; }
+.notes-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: #172b21; font-size: 13px; outline: 0; }
+.notes-view-toggle { display: flex; flex: none; gap: 3px; border: 1px solid #e1e6e2; border-radius: 10px; background: #f8faf8; padding: 3px; }
+.notes-view-toggle button { display: grid; width: 36px; height: 34px; place-items: center; border: 0; border-radius: 7px; background: transparent; color: #7d887f; }
+.notes-view-toggle button[aria-pressed="true"] { background: #fff; color: #16834A; box-shadow: 0 2px 8px rgb(31 51 39 / 8%); }
+.notes-filter-row { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.notes-filter-row::-webkit-scrollbar { display: none; }
+.notes-filter-row button { min-height: 36px; flex: none; border: 1px solid #e3e7e4; border-radius: 999px; background: #fff; padding: 0 13px; color: #667267; font-size: 12px; font-weight: 700; }
+.notes-filter-row button.is-active { border-color: #16834A; background: #16834A; color: #fff; }
+.notes-card-layout.is-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.notes-card-layout.is-list { display: grid; gap: 8px; }
+.note-card { position: relative; min-width: 0; overflow: hidden; border: 1px solid #e5e9e6; border-radius: 14px; background: #f7f9f7; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.note-card:hover { border-color: #bcd3c4; box-shadow: 0 10px 24px rgb(38 61 47 / 7%); transform: translateY(-1px); }
+.note-card-open { display: grid; width: 100%; min-height: 176px; align-content: space-between; gap: 12px; border: 0; background: transparent; padding: 17px 16px 13px; text-align: left; }
+.note-card-heading { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.note-card-heading h3 { margin: 0; overflow: hidden; color: #1d3025; font-size: 14px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.note-card-heading svg { flex: none; color: #16834A; }
+.note-card-open > p { display: -webkit-box; min-height: 56px; overflow: hidden; margin: 0; color: #718077; font-size: 12px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.note-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #98a29b; font-size: 10px; }
+.note-card-meta > span:last-child { display: inline-flex; align-items: center; gap: 4px; }
+.note-card-actions { display: flex; justify-content: flex-end; gap: 3px; border-top: 1px solid #edf0ed; background: #fbfcfb; padding: 7px 8px; }
+.note-card-actions button { display: grid; width: 34px; height: 34px; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #7d887f; }
+.note-card-actions button:hover { background: #eef4ef; color: #16834A; }
+.note-card-actions button[aria-pressed="true"] { color: #16834A; }
+.notes-card-layout.is-list .note-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.notes-card-layout.is-list .note-card-open { min-height: 112px; }
+.notes-card-layout.is-list .note-card-actions { align-self: stretch; align-items: center; border-top: 0; border-left: 1px solid #edf0ed; }
+.notes-rich-editor { overflow: hidden; border: 1px solid #dfe5e1; border-radius: 12px; background: #fff; }
+.notes-rich-toolbar { display: flex; align-items: center; gap: 3px; overflow-x: auto; border-bottom: 1px solid #edf0ed; background: #f8faf8; padding: 7px; }
+.notes-rich-toolbar button { display: grid; width: 36px; height: 34px; flex: none; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #566459; font-size: 12px; font-weight: 800; }
+.notes-rich-toolbar button:hover { background: #eaf3ec; color: #16834A; }
+.notes-rich-toolbar > span { width: 1px; height: 24px; flex: none; margin: 0 3px; background: #dde4de; }
+.notes-rich-content { min-height: 300px; max-height: 520px; overflow-y: auto; padding: 18px; color: #26372d; font-size: 14px; line-height: 1.75; outline: 0; }
+.notes-rich-content:empty::before { content: attr(data-placeholder); color: #98a29b; }
+.notes-rich-content h2 { margin: 10px 0 6px; color: #183525; font-size: 20px; }
+.notes-rich-content ul,
+.notes-rich-content ol { padding-left: 22px; }
+.notes-rich-content a { color: #16834A; text-decoration: underline; }
+
+@media (max-width: 900px) {
+  .notes-card-layout.is-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 640px) {
+  .notes-dashboard-heading { align-items: flex-start; }
+  .notes-dashboard-heading h2 { font-size: 30px; }
+  .notes-dashboard-heading p { font-size: 13px; }
+  .notes-new-button { min-height: 42px; padding: 0 12px; white-space: nowrap; }
+  .notes-toolbar { align-items: stretch; }
+  .notes-search { width: 100%; }
+  .notes-card-layout.is-grid { grid-template-columns: minmax(0, 1fr); }
+  .notes-card-layout.is-list .note-card { grid-template-columns: minmax(0, 1fr); }
+  .notes-card-layout.is-list .note-card-actions { border-left: 0; border-top: 1px solid #edf0ed; }
+  .note-card-open { min-height: 150px; }
+  .notes-rich-content { min-height: 260px; max-height: 55vh; }
   .notes-mobile-editor,
   .tasks-mobile-editor,
   .meetings-mobile-editor {

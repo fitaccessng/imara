@@ -1,4 +1,5 @@
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "BLOCKED" | "DONE";
+export type TaskUrgency = "LOW" | "NORMAL" | "HIGH";
 
 export interface ProductivityFile {
   id: string;
@@ -18,6 +19,7 @@ export interface Task {
   title: string;
   description: string | null;
   status: TaskStatus;
+  urgency: TaskUrgency;
   progress: number;
   dueAt: string | null;
   assignee?: { user: { id: string; name: string; email: string } } | null;
