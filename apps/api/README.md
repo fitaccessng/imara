@@ -46,6 +46,27 @@ creates a migration; commit the generated migration, then use
 `npm run prisma:seed -w @imara/api` only checks the connection; no demo user or
 credentials are created.
 
+## Office document editor
+
+The mobile app opens cloud-backed DOCX, XLSX, and PPTX files in ONLYOFFICE Docs. Device
+files must first be uploaded to IMARA Space. PDF viewing and annotation stay in IMARA's
+PDF.js-based editor; older Office formats and local files use the built-in editor or an
+installed device app.
+
+The full Office editor is disabled unless all three settings are configured:
+
+- `ONLYOFFICE_DOCUMENT_SERVER_URL`: public HTTPS base URL for the ONLYOFFICE Docs server.
+- `ONLYOFFICE_API_PUBLIC_URL`: public HTTPS base URL for this API, reachable by the Docs
+  server for document downloads and save callbacks.
+- `ONLYOFFICE_JWT_SECRET`: a private shared signing secret of at least 32 characters,
+  configured on both the API and ONLYOFFICE Docs server.
+
+Set these only in the API deployment's secret/environment settings, never in the mobile
+app or frontend build. The editor uses authenticated, short-lived document sessions and
+the API writes completed edits through its existing versioned file-storage path. Without
+the settings, unsupported file types, or an available Docs server, users can continue
+with the basic editor.
+
 ## File requests
 
 Authenticated clients can create a shareable upload request with
