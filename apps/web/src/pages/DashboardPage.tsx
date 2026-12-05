@@ -178,8 +178,8 @@ const quickTools = [
     to: "/file-requests",
   },
   {
-    title: "Document tools",
-    description: "Convert and create",
+    title: "Convert Files",
+    description: "Images, PDFs and documents",
     icon: WandSparkles,
     iconBg: "bg-[#F5EEFF]",
     iconColor: "text-[#9461C8]",

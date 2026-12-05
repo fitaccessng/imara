@@ -23,7 +23,7 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 const conversions: Array<{ id: Conversion; label: string; detail: string; accept: string; icon: typeof FileText }> = [
   { id: "images-pdf", label: "Images to PDF", detail: "JPG · PNG · WebP", accept: "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp", icon: Image },
   { id: "pdf-images", label: "PDF to images", detail: "PNG · JPG", accept: "application/pdf,.pdf", icon: FileImage },
-  { id: "docx-pdf", label: "Word to PDF", detail: "DOCX only", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document", icon: FileText },
+  { id: "docx-pdf", label: "Docs to PDF", detail: "DOC · DOCX", accept: ".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document", icon: FileText },
   { id: "pdf-docx", label: "PDF to Word", detail: "Preserve page appearance", accept: "application/pdf,.pdf", icon: FileText },
 ];
 
@@ -199,7 +199,7 @@ export function DocumentToolsPage() {
       conversion === "images-pdf" ? ["image/jpeg", "image/png", "image/webp"].includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name) : conversion === "docx-pdf" ? file.name.toLowerCase().endsWith(".docx") : file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
     ));
     if (supported.length !== list.length) {
-      setFiles([]); setError("One or more files are unsupported or over 25 MB. Use JPEG, PNG or WebP images, DOCX documents, or PDFs as selected.");
+      setFiles([]); setError("One or more files are unsupported or over 25 MB. Use JPEG, PNG or WebP images, DOCX documents, or PDFs as selected. Legacy .doc files must be saved as .docx first.");
       return;
     }
     if (conversion === "pdf-images" && list.length > 4) { setFiles([]); setError("Choose up to 4 PDFs for image export."); return; }
@@ -279,15 +279,15 @@ export function DocumentToolsPage() {
       <header className="dt-hero">
         <div className="dt-hero-copy">
           <p className="dt-kicker"><span /> YOUR DOCUMENT DESK</p>
-          <h1>Make paperwork<br /><em>work for you.</em></h1>
-          <p>Convert everyday files into useful formats, right here in your browser.</p>
+          <h1>Convert files<br /><em>without the fuss.</em></h1>
+          <p>Turn images, PDFs, and documents into useful formats right here in your browser.</p>
         </div>
         <div className="dt-hero-note"><ShieldCheck size={18} /><span><strong>Private by design</strong><br />Files are processed in this browser.</span></div>
         <div className="dt-orbit" aria-hidden="true"><span>DOC</span><span>PDF</span><span>IMG</span></div>
       </header>
 
       <section className="dt-workspace" aria-labelledby="dt-convert-title">
-          <div className="dt-panel-heading"><div><p className="dt-section-index">01 / CONVERSION</p><h2 id="dt-convert-title">Choose a direction</h2></div><span className="dt-local-tag"><span /> LOCAL PROCESSING</span></div>
+          <div className="dt-panel-heading"><div><p className="dt-section-index">01 / CONVERT FILES</p><h2 id="dt-convert-title">Choose a conversion</h2></div><span className="dt-local-tag"><span /> LOCAL PROCESSING</span></div>
           <div className="dt-conversion-grid" role="radiogroup" aria-label="Choose file conversion">
             {conversions.map((item) => {
               const Icon = item.icon;
@@ -296,11 +296,11 @@ export function DocumentToolsPage() {
               </button>;
             })}
           </div>
-          {(conversion === "docx-pdf" || conversion === "pdf-docx") && <p className="dt-caveat"><FileWarning size={16} /> {conversion === "docx-pdf" ? "Word pages are rendered with their layout and saved as images in the PDF, so page appearance is preserved but text won’t be selectable. Legacy .doc files are not supported." : "PDF pages are placed into Word as images to preserve their appearance. The page text won’t be directly editable."}</p>}
+          {(conversion === "docx-pdf" || conversion === "pdf-docx") && <p className="dt-caveat"><FileWarning size={16} /> {conversion === "docx-pdf" ? "DOCX and compatible Word documents are rendered with their layout and saved as PDF pages. Legacy binary .doc files may require conversion in Word first; text won’t be selectable in rendered pages." : "PDF pages are placed into Word as images to preserve their appearance. The page text won’t be directly editable."}</p>}
           {conversion === "pdf-images" && <label className="dt-format-select">Image output <span className="dt-select-wrap"><select value={format} onChange={(event) => setFormat(event.target.value as "png" | "jpeg")}><option value="png">PNG · best quality</option><option value="jpeg">JPEG · smaller files</option></select><ChevronDown size={14} /></span></label>}
           <div className={`dt-dropzone ${dragging ? "is-dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
             <input ref={inputRef} type="file" accept={active.accept} multiple disabled={working} tabIndex={-1} aria-hidden="true" onChange={onFileChange} />
-            <span className="dt-upload-icon"><Upload size={20} /></span><strong>Drop {conversion === "images-pdf" ? "images" : conversion.startsWith("pdf") ? "PDFs" : "a DOCX"} here</strong>
+            <span className="dt-upload-icon"><Upload size={20} /></span><strong>Drop {conversion === "images-pdf" ? "images" : conversion.startsWith("pdf") ? "PDFs" : "a document"} here</strong>
             <span>or <button type="button" disabled={working} onClick={() => inputRef.current?.click()}>browse files</button></span>
             <small>{conversion === "pdf-images" ? "Up to 4 PDFs · 40 pages each" : conversion === "images-pdf" ? "Up to 8 images · combined in page order" : "Up to 8 files"} · 25 MB per file</small>
           </div>
