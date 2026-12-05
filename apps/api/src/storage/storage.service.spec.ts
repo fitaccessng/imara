@@ -136,6 +136,16 @@ describe('StorageService quota-safe uploads', () => {
       delete: jest.fn().mockResolvedValue(fileRow),
       count: jest.fn().mockResolvedValue(0),
     },
+    storedFileVersion: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn(),
+      create: jest.fn().mockResolvedValue({}),
+      delete: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    onlyOfficeEditorSession: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
   };
   const folderFindMany = jest.fn().mockResolvedValue([]);
   const storedFileFindMany = jest.fn().mockResolvedValue([]);
@@ -147,6 +157,7 @@ describe('StorageService quota-safe uploads', () => {
   });
   const prisma = {
     subscription: { findUnique: subscriptionFindUnique },
+    storedFileVersion: { findMany: jest.fn().mockResolvedValue([]) },
     folder: {
       findMany: folderFindMany,
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -252,6 +263,11 @@ describe('StorageService quota-safe uploads', () => {
     });
     transactionClient.storedFile.deleteMany.mockResolvedValue({ count: 1 });
     transactionClient.storedFile.delete.mockResolvedValue(fileRow);
+    transactionClient.storedFileVersion.findMany.mockResolvedValue([]);
+    transactionClient.storedFileVersion.create.mockResolvedValue({});
+    transactionClient.storedFileVersion.delete.mockResolvedValue({});
+    transactionClient.storedFileVersion.deleteMany.mockResolvedValue({ count: 0 });
+    transactionClient.onlyOfficeEditorSession.updateMany.mockResolvedValue({ count: 1 });
     jest.mocked(prisma.storedFile.findFirst).mockReset();
     jest.mocked(prisma.storedFile.updateMany).mockResolvedValue({ count: 1 });
     storedFileFindMany.mockResolvedValue([]);
@@ -372,6 +388,115 @@ describe('StorageService quota-safe uploads', () => {
         ocrText: null,
       }),
     }));
+  });
+
+  it('retains the previous object and bills only the ten newest revisions', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.docx',
+      status: StoredFileStatus.READY,
+      encrypted: false,
+      contentHash: 'a'.repeat(64),
+    } as never);
+    const versions = Array.from({ length: 10 }, (_, index) => ({
+      id: `version-${index}`,
+      objectKey: `owner-id/version-${index}`,
+      sizeBytes: 1n,
+      createdAt: new Date(index),
+    }));
+    transactionClient.storedFileVersion.findMany.mockResolvedValue(versions as never);
+
+    await service.replaceContent('owner-id', 'file-id', {
+      buffer: Buffer.from('new docx contents'),
+      size: 17,
+      originalname: 'report.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+
+    expect(transactionClient.storedFileVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        storedFileId: 'file-id',
+        objectKey: fileRow.objectKey,
+        sizeBytes: fileRow.sizeBytes,
+        createdByUserId: 'owner-id',
+      }),
+    });
+    expect(transactionClient.storedFileVersion.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['version-0'] }, storedFileId: 'file-id' },
+    });
+    expect(transactionClient.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { storageUsedBytes: { increment: 16n } },
+    }));
+    expect(objects.delete).toHaveBeenCalledWith('owner-id/version-0');
+    expect(objects.delete).not.toHaveBeenCalledWith(fileRow.objectKey);
+  });
+
+  it('does not prune or replace the current file when quota for retained versions is exceeded', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.docx',
+      status: StoredFileStatus.READY,
+      encrypted: false,
+    } as never);
+    transactionClient.storedFileVersion.findMany.mockResolvedValue(Array.from({ length: 10 }, (_, index) => ({
+      id: `version-${index}`,
+      objectKey: `owner-id/version-${index}`,
+      sizeBytes: 1n,
+      createdAt: new Date(index),
+    })) as never);
+    jest.mocked(planCatalogue.getEntitlements).mockResolvedValue({
+      staffLimit: 3,
+      activeEventLimit: 3,
+      storageLimitBytes: 30n,
+      maxUploadBytes: 100 * 1024 * 1024,
+      canEditDocuments: true,
+      canScanDocuments: true,
+      advancedTeamManagement: false,
+    });
+
+    await expect(service.replaceContent('owner-id', 'file-id', {
+      buffer: Buffer.from('new docx contents'),
+      size: 17,
+      originalname: 'report.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    })).rejects.toThrow('Storage limit reached');
+
+    expect(transactionClient.storedFileVersion.create).not.toHaveBeenCalled();
+    expect(transactionClient.storedFile.updateMany).not.toHaveBeenCalled();
+    expect(objects.delete).not.toHaveBeenCalledWith(fileRow.objectKey);
+    expect(objects.delete).toHaveBeenCalledTimes(1); // only the failed new object is cleaned up
+  });
+
+  it('restores a prior personal revision by swapping object references without changing total quota', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.docx',
+      status: StoredFileStatus.READY,
+      encrypted: false,
+      initialContentDraft: false,
+    } as never);
+    transactionClient.storedFileVersion.findFirst.mockResolvedValue({
+      id: 'version-id',
+      storedFileId: 'file-id',
+      objectKey: 'owner-id/old-version',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      sizeBytes: 10n,
+      contentHash: 'b'.repeat(64),
+      createdByUserId: 'owner-id',
+      createdAt: new Date(),
+    });
+
+    await expect(service.restoreVersion('owner-id', 'file-id', 'version-id'))
+      .resolves.toMatchObject({ id: 'file-id', sizeBytes: '10' });
+
+    expect(transactionClient.storedFile.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ objectKey: 'owner-id/old-version', sizeBytes: 10n }),
+    }));
+    expect(transactionClient.storedFileVersion.delete).toHaveBeenCalledWith({ where: { id: 'version-id' } });
+    expect(transactionClient.storedFileVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ objectKey: fileRow.objectKey, sizeBytes: fileRow.sizeBytes }),
+    });
+    expect(transactionClient.subscription.updateMany).not.toHaveBeenCalled();
   });
 
   it('allows one initial document save without granting later edit access', async () => {

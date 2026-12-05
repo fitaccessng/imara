@@ -1,9 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID,
-  Matches, Max, MaxLength, Min,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmpty, IsEnum, IsInt, IsOptional, IsString, IsUUID,
+  Matches, Max, MaxLength, Min, ValidateIf,
 } from 'class-validator';
-import { PersonalTaskStatus } from '@prisma/client';
+import { PersonalTaskStatus, TaskUrgency } from '@prisma/client';
 
 function trimString({ value }: { value: unknown }) {
   return typeof value === 'string' ? value.trim() : value;
@@ -21,6 +21,21 @@ export class CreateNoteDto {
   @MaxLength(20000)
   @Matches(/\S/, { message: 'Body cannot be empty' })
   body!: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isFavorite?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isPinned?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isArchived?: boolean;
+
+  @IsEmpty({ message: 'deletedAt can only be null when creating a note' })
+  deletedAt?: null;
 
   @IsOptional()
   @IsArray()
@@ -44,6 +59,21 @@ export class UpdateNoteDto {
   @Matches(/\S/, { message: 'Body cannot be empty' })
   body?: string;
 
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isFavorite?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isPinned?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isArchived?: boolean;
+
+  @IsEmpty({ message: 'Set deletedAt to null to restore a note; use DELETE to move it to trash' })
+  deletedAt?: null;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
@@ -66,6 +96,10 @@ export class CreatePersonalTaskDto {
   @IsOptional()
   @IsEnum(PersonalTaskStatus)
   status?: PersonalTaskStatus;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsEnum(TaskUrgency)
+  urgency?: TaskUrgency;
 
   @IsOptional()
   @Type(() => Number)
@@ -102,6 +136,10 @@ export class UpdatePersonalTaskDto {
   @IsEnum(PersonalTaskStatus)
   status?: PersonalTaskStatus;
 
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsEnum(TaskUrgency)
+  urgency?: TaskUrgency;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -126,4 +164,23 @@ export class ListNotesQueryDto {
   @IsString()
   @MaxLength(200)
   search?: string;
+
+  /** Select the trash view; mutually exclusive with archived. */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  trash?: boolean;
+
+  /** Select archived notes; mutually exclusive with trash. */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  archived?: boolean;
+}
+
+export class PermanentDeleteNoteQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  permanent?: boolean;
 }

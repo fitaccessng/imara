@@ -23,6 +23,7 @@ import { ReferralsModule } from './referrals/referrals.module';
 import { NotesModule } from './notes/notes.module';
 import { InsightsModule } from './insights/insights.module';
 import { DocumentsModule } from './documents/documents.module';
+import { OnlyOfficeModule } from './onlyoffice/onlyoffice.module';
 import { HealthController } from './health.controller';
 import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
 
@@ -53,6 +54,7 @@ import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
     NotesModule,
     InsightsModule,
     DocumentsModule,
+    OnlyOfficeModule,
   ],
   controllers: [HealthController],
   providers: [

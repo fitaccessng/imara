@@ -158,6 +158,25 @@ export class WorkspaceStorageController {
     return this.storage.replaceContent(workspaceId, req.auth.userId, fileId, file, dto.changeSummary);
   }
 
+  @Get('files/:fileId/versions')
+  listFileVersions(
+    @Req() req: AuthenticatedRequest,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+  ) {
+    return this.storage.listVersions(workspaceId, req.auth.userId, fileId);
+  }
+
+  @Post('files/:fileId/versions/:versionId/restore')
+  restoreFileVersion(
+    @Req() req: AuthenticatedRequest,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Param('versionId', ParseUUIDPipe) versionId: string,
+  ) {
+    return this.storage.restoreVersion(workspaceId, req.auth.userId, fileId, versionId);
+  }
+
   @Get('files/:fileId/download')
   async download(
     @Req() req: AuthenticatedRequest,

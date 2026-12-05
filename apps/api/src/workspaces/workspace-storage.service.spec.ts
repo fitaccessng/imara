@@ -37,6 +37,14 @@ describe('workspace storage authorization', () => {
     folderPermission: { createMany: permissionCreateMany },
     notification: { createMany: notificationCreateMany },
     auditLog: { create: auditLogCreate },
+    storedFileVersion: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn(),
+      create: jest.fn().mockResolvedValue({}),
+      delete: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   }));
 
   const service = new WorkspaceStorageService(
@@ -411,9 +419,18 @@ describe('workspace storage authorization', () => {
       sizeBytes: 4n,
     };
     const tx = {
-      workspace: { findUnique: jest.fn().mockResolvedValue({ storageUsedBytes: 4n, storageReservedBytes: 0n }) },
+      workspace: {
+        findUnique: jest.fn().mockResolvedValue({ storageUsedBytes: 4n, storageReservedBytes: 0n }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       subscription: { findUnique: jest.fn().mockResolvedValue({ plan: 'BUSINESS' }) },
       storedFile: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      storedFileVersion: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       auditLog: { create: auditCreate },
     };
     const prisma = {
@@ -469,6 +486,95 @@ describe('workspace storage authorization', () => {
     });
   });
 
+  it('retains and quota-bills workspace document revisions with the ten-version limit', async () => {
+      const file = {
+        id: 'file-a',
+        userId: 'owner-a',
+        folderId: null,
+        workspaceId: 'workspace-a',
+        eventId: null,
+        objectKey: 'workspace/old-key',
+        originalName: 'Plan.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 4n,
+        contentHash: 'a'.repeat(64),
+        initialContentDraft: false,
+        encrypted: false,
+      };
+      const versions = Array.from({ length: 10 }, (_, index) => ({
+        id: `version-${index}`,
+        objectKey: `workspace/version-${index}`,
+        sizeBytes: 2n,
+        createdAt: new Date(index),
+      }));
+      const versionFindMany = jest.fn().mockResolvedValue(versions);
+      const versionCreate = jest.fn().mockResolvedValue({});
+      const versionDeleteMany = jest.fn().mockResolvedValue({ count: 1 });
+      const workspaceUpdate = jest.fn().mockResolvedValue({ count: 1 });
+      const tx = {
+        workspace: {
+          findUnique: jest.fn().mockResolvedValue({ storageUsedBytes: 20n, storageReservedBytes: 0n }),
+          updateMany: workspaceUpdate,
+        },
+        subscription: { findUnique: jest.fn().mockResolvedValue({ plan: 'BUSINESS' }) },
+        storedFile: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        storedFileVersion: {
+          findMany: versionFindMany,
+          create: versionCreate,
+          deleteMany: versionDeleteMany,
+        },
+        onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        auditLog: { create: jest.fn().mockResolvedValue({}) },
+      };
+      const prisma = {
+        storedFile: { findFirst: jest.fn().mockResolvedValue(file) },
+        subscription: { findUnique: jest.fn().mockResolvedValue({ plan: 'BUSINESS' }) },
+        $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+      };
+      const objects = {
+        assertConfigured: jest.fn().mockResolvedValue(undefined),
+        put: jest.fn().mockResolvedValue(undefined),
+        delete: jest.fn().mockResolvedValue(undefined),
+      };
+      const plans = {
+        currentPlan: jest.fn().mockResolvedValue('BUSINESS'),
+        getEntitlements: jest.fn().mockResolvedValue({ storageLimitBytes: 1024n }),
+        requireFeature: jest.fn().mockResolvedValue(undefined),
+      };
+      const storage = new WorkspaceStorageService(
+        prisma as unknown as PrismaService,
+        objects as unknown as ObjectStorageService,
+        {
+          authorizeWorkspace: jest.fn().mockResolvedValue({
+            role: WorkspaceRole.OWNER,
+            workspace: { ownerUserId: 'owner-a' },
+          }),
+          authorizeFolder,
+        } as unknown as WorkspacesService,
+        plans as never,
+        { requireWriteAccess: jest.fn().mockResolvedValue(undefined) } as never,
+      );
+
+      await storage.replaceContent('workspace-a', 'owner-a', 'file-a', {
+        buffer: Buffer.from('new spreadsheet'),
+        size: 15,
+        originalname: 'Plan.xlsx',
+        mimetype: file.mimeType,
+      });
+
+      expect(versionCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ objectKey: file.objectKey, sizeBytes: 4n }),
+      });
+      expect(versionDeleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['version-0'] }, storedFileId: 'file-a' },
+      });
+      expect(workspaceUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        data: { storageUsedBytes: { increment: 13n } },
+      }));
+      expect(objects.delete).toHaveBeenCalledWith('workspace/version-0');
+      expect(objects.delete).not.toHaveBeenCalledWith(file.objectKey);
+  });
+
   it('allows only the uploader to save initial workspace document content once', async () => {
     const file = {
       id: 'file-a',
@@ -492,6 +598,12 @@ describe('workspace storage authorization', () => {
       },
       subscription: { findUnique: jest.fn().mockResolvedValue({ plan: 'FREE' }) },
       storedFile: { updateMany },
+      storedFileVersion: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       auditLog: { create: auditCreate },
     };
     const plans = {

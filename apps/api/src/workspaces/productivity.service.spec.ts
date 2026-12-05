@@ -17,10 +17,12 @@ describe('ProductivityService', () => {
   const storedFileFindMany = jest.fn();
   const workspaceMemberFindFirst = jest.fn();
   const noteFindMany = jest.fn();
+  const noteUpdateMany = jest.fn();
+  const noteDeleteMany = jest.fn();
   const prisma = {
     storedFile: { findMany: storedFileFindMany },
     workspaceMember: { findFirst: workspaceMemberFindFirst },
-    workspaceNote: { findMany: noteFindMany },
+    workspaceNote: { findMany: noteFindMany, updateMany: noteUpdateMany, deleteMany: noteDeleteMany },
   };
   const service = new ProductivityService(
     prisma as never,
@@ -39,9 +41,68 @@ describe('ProductivityService', () => {
     await expect(service.listNotes('workspace-a', 'user-a')).resolves.toEqual([]);
     expect(authorizeWorkspace).toHaveBeenCalledWith('workspace-a', 'user-a');
     expect(noteFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { workspaceId: 'workspace-a' },
+      where: { workspaceId: 'workspace-a', deletedAt: null, isArchived: false },
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     }));
+  });
+
+  it('includes file id, name, and mime type in workspace note attachment responses', async () => {
+    noteFindMany.mockResolvedValue([{
+      id: 'note-a',
+      attachments: [{
+        workspaceId: 'workspace-a',
+        noteId: 'note-a',
+        fileId: 'file-a',
+        file: { id: 'file-a', originalName: 'image.png', mimeType: 'image/png', sizeBytes: 12n },
+      }],
+    }]);
+    const [note] = await service.listNotes('workspace-a', 'user-a');
+    expect(note.attachments[0].file).toMatchObject({
+      id: 'file-a', name: 'image.png', mimeType: 'image/png', originalName: 'image.png',
+    });
+  });
+
+  it('filters workspace notes by trash or archived state and rejects competing filters', async () => {
+    noteFindMany.mockResolvedValue([]);
+    await service.listNotes('workspace-a', 'user-a', { trash: true });
+    expect(noteFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { workspaceId: 'workspace-a', deletedAt: { not: null } },
+    }));
+    await service.listNotes('workspace-a', 'user-a', { archived: true });
+    expect(noteFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { workspaceId: 'workspace-a', deletedAt: null, isArchived: true },
+    }));
+    await expect(service.listNotes('workspace-a', 'user-a', { trash: true, archived: false }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(authorizeWorkspace).toHaveBeenCalledTimes(2);
+  });
+
+  it('soft-deletes workspace notes, restores them, and hard-deletes only trashed notes', async () => {
+    noteUpdateMany.mockResolvedValue({ count: 1 });
+    noteDeleteMany.mockResolvedValue({ count: 0 });
+    await service.deleteNote('workspace-a', 'user-a', 'note-a');
+    expect(noteUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'note-a', workspaceId: 'workspace-a', deletedAt: null },
+      data: { deletedAt: expect.any(Date) },
+    });
+    await service.restoreNote('workspace-a', 'user-a', 'note-a');
+    expect(noteUpdateMany).toHaveBeenLastCalledWith({
+      where: { id: 'note-a', workspaceId: 'workspace-a', deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    await expect(service.deleteNote('workspace-a', 'user-a', 'note-a', true))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(noteDeleteMany).toHaveBeenCalledWith({
+      where: { id: 'note-a', workspaceId: 'workspace-a', deletedAt: { not: null } },
+    });
+    expect(requireWriteAccess).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects clients setting non-null deletedAt on a workspace note update', async () => {
+    await expect(service.updateNote('workspace-a', 'user-a', 'note-a', {
+      deletedAt: '2026-12-04T10:00:00.000Z',
+    } as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(noteUpdateMany).not.toHaveBeenCalled();
   });
 
   it('does not disclose content to inactive members', async () => {
@@ -95,6 +156,9 @@ describe('ProductivityService', () => {
     })).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.updateTask('workspace-a', 'user-a', 'task-a', {
       progress: 101,
+    })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.updateTask('workspace-a', 'user-a', 'task-a', {
+      urgency: 'URGENT' as never,
     })).rejects.toBeInstanceOf(BadRequestException);
     expect(requireWriteAccess).toHaveBeenCalledWith('workspace-a');
   });

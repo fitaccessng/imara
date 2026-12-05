@@ -16,7 +16,8 @@ import {
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionGuard } from '../auth/session.guard';
 import {
-  CreateNoteDto, CreatePersonalTaskDto, ListNotesQueryDto, UpdateNoteDto, UpdatePersonalTaskDto,
+  CreateNoteDto, CreatePersonalTaskDto, ListNotesQueryDto, PermanentDeleteNoteQueryDto,
+  UpdateNoteDto, UpdatePersonalTaskDto,
 } from './notes.dto';
 import { NotesService } from './notes.service';
 
@@ -27,7 +28,7 @@ export class NotesController {
 
   @Get()
   list(@Req() req: AuthenticatedRequest, @Query() query: ListNotesQueryDto) {
-    return this.notes.list(req.auth.userId, query.search);
+    return this.notes.list(req.auth.userId, query);
   }
 
   @Post()
@@ -58,8 +59,18 @@ export class NotesController {
   delete(
     @Req() req: AuthenticatedRequest,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query() query: PermanentDeleteNoteQueryDto,
   ) {
-    return this.notes.delete(req.auth.userId, id);
+    return this.notes.delete(req.auth.userId, id, query.permanent === true);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  restore(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.notes.restore(req.auth.userId, id);
   }
 
 }

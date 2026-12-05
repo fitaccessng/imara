@@ -139,6 +139,14 @@ same URL in the API environment so email links point to the deployed app, and se
 `CORS_ORIGINS=https://www.useimara.space,https://useimara.space` if both hostnames
 serve the app.
 
+For Google sign-in, set `GOOGLE_CLIENT_ID` in the deployed API service to the same
+Web application OAuth client ID used as `VITE_GOOGLE_CLIENT_ID` in the web/mobile
+build. Add `https://www.useimara.space` to that Web client's Authorized JavaScript
+origins. Android also needs an Android OAuth client registered for package
+`app.useimara.space` and the signing certificate SHA-1 fingerprints for the builds
+you distribute. Redeploy the API after changing its environment; otherwise Google
+sign-in returns HTTP 503 even if the Google button is configured in the app.
+
 For email, set `EMAIL_DELIVERY=smtp`, `SMTP_HOST=smtp-relay.brevo.com`,
 `SMTP_PORT=587`, `SMTP_SECURE=false`, and `SMTP_USER` to the SMTP login provided by
 your email provider. Set `SMTP_PASSWORD` to the provider's SMTP key (not your

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PersonalTaskStatus, StoredFileStatus } from '@prisma/client';
+import { PersonalTaskStatus, StoredFileStatus, TaskUrgency } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateNoteDto, CreatePersonalTaskDto, UpdateNoteDto, UpdatePersonalTaskDto } from './notes.dto';
 
@@ -30,29 +30,42 @@ export class NotesService {
     return ids;
   }
 
-  private present<T extends { attachments: Array<{ file: { sizeBytes: bigint } }> }>(item: T) {
+  private present<T extends { attachments: Array<{ file: { originalName: string; sizeBytes: bigint } }> }>(item: T) {
     return {
       ...item,
       attachments: item.attachments.map(({ file, ...attachment }) => ({
-        ...attachment, file: { ...file, sizeBytes: file.sizeBytes.toString() },
+        ...attachment,
+        file: { ...file, name: file.originalName, sizeBytes: file.sizeBytes.toString() },
       })),
     };
   }
 
-  private validateTaskValues(status: unknown, progress: unknown) {
+  private validateTaskValues(status: unknown, progress: unknown, urgency?: unknown) {
     if (status !== undefined && !Object.values(PersonalTaskStatus).includes(status as PersonalTaskStatus)) {
       throw new BadRequestException('Task status is invalid');
+    }
+    if (urgency !== undefined && !Object.values(TaskUrgency).includes(urgency as TaskUrgency)) {
+      throw new BadRequestException('Task urgency is invalid');
     }
     if (progress !== undefined && (!Number.isInteger(progress) || (progress as number) < 0 || (progress as number) > 100)) {
       throw new BadRequestException('Task progress must be an integer from 0 to 100');
     }
   }
 
-  list(userId: string, search?: string) {
-    const term = search?.trim();
+  list(
+    userId: string,
+    query: string | { search?: string; trash?: boolean; archived?: boolean } = {},
+  ) {
+    const options = typeof query === 'string' ? { search: query } : query;
+    this.validateNoteListFilter(options);
+    const trash = options.trash;
+    const archived = options.archived;
+    const term = options.search?.trim();
     return this.prisma.personalNote.findMany({
       where: {
         userId,
+        deletedAt: trash === true ? { not: null } : null,
+        ...(trash === true ? {} : { isArchived: archived ?? false }),
         ...(term
           ? {
               OR: [
@@ -67,11 +80,28 @@ export class NotesService {
     }).then((notes) => notes.map((note) => this.present(note)));
   }
 
+  private validateNoteListFilter(query: { trash?: boolean; archived?: boolean }) {
+    if (query.trash !== undefined && query.archived !== undefined) {
+      throw new BadRequestException('Use only one note state filter: trash or archived');
+    }
+  }
+
+  private assertRestoreOnlyDeletedAt(value: unknown) {
+    if (value !== undefined && value !== null) {
+      throw new BadRequestException('Set deletedAt to null to restore a note; use DELETE to move it to trash');
+    }
+  }
+
   async create(userId: string, dto: CreateNoteDto) {
+    this.assertRestoreOnlyDeletedAt(dto.deletedAt);
     const fileIds = await this.assertPersonalFiles(userId, dto.fileIds);
     return this.prisma.$transaction(async (tx) => {
       const note = await tx.personalNote.create({
-        data: { userId, title: dto.title, body: dto.body },
+        data: {
+          userId, title: dto.title, body: dto.body,
+          isFavorite: dto.isFavorite, isPinned: dto.isPinned, isArchived: dto.isArchived,
+          deletedAt: null,
+        },
       });
       if (fileIds.length) {
         await tx.personalNoteAttachment.createMany({
@@ -92,8 +122,13 @@ export class NotesService {
   }
 
   async update(userId: string, id: string, dto: UpdateNoteDto) {
-    if (dto.title === undefined && dto.body === undefined && dto.fileIds === undefined) {
-      throw new BadRequestException('At least one of title or body must be provided');
+    this.assertRestoreOnlyDeletedAt(dto.deletedAt);
+    if (
+      dto.title === undefined && dto.body === undefined && dto.fileIds === undefined &&
+      dto.isFavorite === undefined && dto.isPinned === undefined && dto.isArchived === undefined &&
+      dto.deletedAt === undefined
+    ) {
+      throw new BadRequestException('At least one note field must be provided');
     }
 
     const fileIds = dto.fileIds === undefined ? undefined : await this.assertPersonalFiles(userId, dto.fileIds);
@@ -103,6 +138,10 @@ export class NotesService {
         data: {
           ...(dto.title !== undefined ? { title: dto.title } : {}),
           ...(dto.body !== undefined ? { body: dto.body } : {}),
+          ...(dto.isFavorite !== undefined ? { isFavorite: dto.isFavorite } : {}),
+          ...(dto.isPinned !== undefined ? { isPinned: dto.isPinned } : {}),
+          ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
+          ...(dto.deletedAt !== undefined ? { deletedAt: null } : {}),
         },
       });
       if (!updated.count) throw new NotFoundException('Note not found');
@@ -116,9 +155,28 @@ export class NotesService {
     });
   }
 
-  async delete(userId: string, id: string): Promise<void> {
-    const deleted = await this.prisma.personalNote.deleteMany({ where: { id, userId } });
+  async delete(userId: string, id: string, permanent = false): Promise<void> {
+    if (permanent) {
+      const deleted = await this.prisma.personalNote.deleteMany({
+        where: { id, userId, deletedAt: { not: null } },
+      });
+      if (!deleted.count) throw new NotFoundException('Trashed note not found');
+      return;
+    }
+
+    const deleted = await this.prisma.personalNote.updateMany({
+      where: { id, userId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
     if (!deleted.count) throw new NotFoundException('Note not found');
+  }
+
+  async restore(userId: string, id: string): Promise<void> {
+    const restored = await this.prisma.personalNote.updateMany({
+      where: { id, userId, deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    if (!restored.count) throw new NotFoundException('Trashed note not found');
   }
 
   async listTasks(userId: string) {
@@ -138,14 +196,15 @@ export class NotesService {
   }
 
   async createTask(userId: string, dto: CreatePersonalTaskDto) {
-    this.validateTaskValues(dto.status, dto.progress);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
     const fileIds = await this.assertPersonalFiles(userId, dto.fileIds);
     return this.prisma.$transaction(async (tx) => {
       const task = await tx.personalTask.create({
         data: {
           userId, creatorId: userId, title: dto.title,
           description: dto.description?.trim() || null,
-          status: dto.status, progress: dto.progress, dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
+          status: dto.status, urgency: dto.urgency ?? TaskUrgency.NORMAL, progress: dto.progress,
+          dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
         },
       });
       if (fileIds.length) {
@@ -159,7 +218,7 @@ export class NotesService {
 
   async updateTask(userId: string, id: string, dto: UpdatePersonalTaskDto) {
     if (!Object.keys(dto).length) throw new BadRequestException('At least one task field must be provided');
-    this.validateTaskValues(dto.status, dto.progress);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
     const fileIds = dto.fileIds === undefined ? undefined : await this.assertPersonalFiles(userId, dto.fileIds);
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.personalTask.updateMany({
@@ -168,6 +227,7 @@ export class NotesService {
           ...(dto.title !== undefined ? { title: dto.title } : {}),
           ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(dto.urgency !== undefined ? { urgency: dto.urgency } : {}),
           ...(dto.progress !== undefined ? { progress: dto.progress } : {}),
           ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt ? new Date(dto.dueAt) : null } : {}),
         },

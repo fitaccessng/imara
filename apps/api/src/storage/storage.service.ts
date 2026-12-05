@@ -22,7 +22,15 @@ import { creditAmbassadorActivation } from '../referrals/ambassador-referrals.se
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
 const HARD_MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+export const MAX_STORED_FILE_VERSIONS = 10;
 const toDateOnly = (date: Date | null): string | null => date?.toISOString().slice(0, 10) ?? null;
+
+export interface OnlyOfficeSaveContext {
+  sessionId: string;
+  expectedObjectKey: string;
+  callbackId: string;
+  complete: boolean;
+}
 
 export interface UploadInput {
   buffer?: Buffer;
@@ -377,16 +385,23 @@ export class StorageService {
       });
       if (!claimed.count) continue;
       try {
+        const versions = await this.prisma.storedFileVersion.findMany({
+          where: { storedFileId: candidate.id },
+          select: { objectKey: true, sizeBytes: true },
+        });
+        for (const version of versions) await this.objects.delete(version.objectKey);
         await this.objects.delete(candidate.objectKey);
         await this.prisma.$transaction(async (tx) => {
           const current = await tx.storedFile.findFirst({ where: { id: candidate.id, userId, workspaceId: null, status: StoredFileStatus.DELETING } });
           if (!current) return;
+          const versionBytes = versions.reduce((total, version) => total + version.sizeBytes, 0n);
+          const totalBytes = current.sizeBytes + versionBytes;
           const counter = candidate.quotaReserved
             ? { storageReservedBytes: { gte: current.sizeBytes } }
-            : { storageUsedBytes: { gte: current.sizeBytes } };
+            : { storageUsedBytes: { gte: totalBytes } };
           const data = candidate.quotaReserved
             ? { storageReservedBytes: { decrement: current.sizeBytes } }
-            : { storageUsedBytes: { decrement: current.sizeBytes } };
+            : { storageUsedBytes: { decrement: totalBytes } };
           const adjusted = await tx.subscription.updateMany({ where: { userId, ...counter }, data });
           if (!adjusted.count) throw new Error('Storage counter is inconsistent during recovery');
           if (current.eventId) {
@@ -934,14 +949,36 @@ export class StorageService {
     return this.upload(userId, file, folderId, 'canScanDocuments');
   }
 
-  async replaceContent(userId: string, fileId: string, replacement: UploadInput, _changeSummary?: string) {
+  async replaceContent(
+    userId: string,
+    fileId: string,
+    replacement: UploadInput,
+    _changeSummary?: string,
+    onlyOffice?: OnlyOfficeSaveContext,
+  ) {
     if (!isUploadInput(replacement)) {
       throw new BadRequestException('The uploaded file is invalid');
     }
     if (replacement.size < 1) throw new PayloadTooLargeException('Empty files are not supported');
     const current = await this.prisma.storedFile.findFirst({
-      where: { id: fileId, userId, workspaceId: null, status: StoredFileStatus.READY, deletedAt: null },
-      select: { id: true, objectKey: true, originalName: true, sizeBytes: true, initialContentDraft: true },
+      where: {
+        id: fileId,
+        userId,
+        workspaceId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+        ...(onlyOffice ? { objectKey: onlyOffice.expectedObjectKey } : {}),
+      },
+      select: {
+        id: true,
+        objectKey: true,
+        originalName: true,
+        mimeType: true,
+        sizeBytes: true,
+        contentHash: true,
+        initialContentDraft: true,
+        encrypted: true,
+      },
     });
     if (!current) throw new NotFoundException('File not found');
     const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
@@ -954,9 +991,9 @@ export class StorageService {
 
     const nextKey = `${userId}/${randomUUID()}`;
     const nextSize = BigInt(replacement.size);
-    const delta = nextSize - current.sizeBytes;
     const contentType = (replacement.mimetype || 'application/octet-stream').slice(0, 255);
     const contentHash = await this.objects.putAndHash(nextKey, replacement.buffer ?? replacement, contentType);
+    let prunedVersions: Array<{ id: string; objectKey: string; sizeBytes: bigint }> = [];
     try {
       await this.prisma.$transaction(async (tx) => {
         const subscription = await tx.subscription.findUnique({ where: { userId } });
@@ -964,6 +1001,17 @@ export class StorageService {
         const plan = await this.plans.currentPlan(subscription, tx);
         const entitlements = await this.plans.getEntitlements(plan, tx);
         if (!current.initialContentDraft) await this.plans.requireFeature(plan, 'canEditDocuments', tx);
+        const versions = await tx.storedFileVersion.findMany({
+          where: { storedFileId: current.id },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, objectKey: true, sizeBytes: true },
+        });
+        prunedVersions = versions.slice(0, Math.max(0, versions.length + 1 - MAX_STORED_FILE_VERSIONS));
+        const prunedBytes = prunedVersions.reduce((total, version) => total + version.sizeBytes, 0n);
+        const delta = nextSize - prunedBytes;
+        if (subscription.storageUsedBytes < (delta < 0n ? -delta : 0n)) {
+          throw new ConflictException('Storage accounting is inconsistent. Please contact support.');
+        }
         if (
           delta > 0n
           && subscription.storageUsedBytes + subscription.storageReservedBytes + delta
@@ -971,17 +1019,15 @@ export class StorageService {
         ) {
           throw new PayloadTooLargeException(getPlanLimitMessage(plan, 'storage'));
         }
-        if (delta !== 0n) {
-          const adjusted = await tx.subscription.updateMany({
-            where: {
-              userId,
-              storageUsedBytes: subscription.storageUsedBytes,
-              storageReservedBytes: subscription.storageReservedBytes,
-            },
-            data: { storageUsedBytes: { increment: delta } },
-          });
-          if (!adjusted.count) throw new ConflictException('Storage is busy. Please retry saving.');
-        }
+        const adjusted = await tx.subscription.updateMany({
+          where: {
+            userId,
+            storageUsedBytes: subscription.storageUsedBytes,
+            storageReservedBytes: subscription.storageReservedBytes,
+          },
+          data: { storageUsedBytes: { increment: delta } },
+        });
+        if (!adjusted.count) throw new ConflictException('Storage is busy. Please retry saving.');
         const updated = await tx.storedFile.updateMany({
           where: {
             id: current.id,
@@ -1003,6 +1049,38 @@ export class StorageService {
           },
         });
         if (!updated.count) throw new ConflictException('This file changed while you were editing. Reload it and try again.');
+        await tx.storedFileVersion.create({
+          data: {
+            storedFileId: current.id,
+            objectKey: current.objectKey,
+            mimeType: current.mimeType,
+            sizeBytes: current.sizeBytes,
+            contentHash: current.contentHash,
+            createdByUserId: userId,
+          },
+        });
+        if (prunedVersions.length) {
+          await tx.storedFileVersion.deleteMany({
+            where: { id: { in: prunedVersions.map((version) => version.id) }, storedFileId: current.id },
+          });
+        }
+        if (onlyOffice) {
+          const session = await tx.onlyOfficeEditorSession.updateMany({
+            where: {
+              id: onlyOffice.sessionId,
+              storedFileId: current.id,
+              baseObjectKey: onlyOffice.expectedObjectKey,
+              expiresAt: { gt: new Date() },
+              completedAt: null,
+            },
+            data: {
+              baseObjectKey: nextKey,
+              lastCallbackId: onlyOffice.callbackId,
+              ...(onlyOffice.complete ? { completedAt: new Date() } : {}),
+            },
+          });
+          if (!session.count) throw new ConflictException('This ONLYOFFICE editing session is no longer active.');
+        }
       });
     } catch (error) {
       try {
@@ -1012,16 +1090,117 @@ export class StorageService {
       }
       throw error;
     }
-    try {
-      await this.objects.delete(current.objectKey);
-    } catch {
-      this.logger.error(`Could not remove the previous object for file ${fileId}`);
+    for (const version of prunedVersions) {
+      try {
+        await this.objects.delete(version.objectKey);
+      } catch {
+        this.logger.error(`Could not remove expired version object for file ${fileId}`);
+      }
     }
     return {
       id: current.id,
       name: current.originalName,
       mimeType: contentType,
       sizeBytes: nextSize.toString(),
+    };
+  }
+
+  async listVersions(userId: string, fileId: string) {
+    const file = await this.prisma.storedFile.findFirst({
+      where: { id: fileId, userId, workspaceId: null, eventId: null, status: StoredFileStatus.READY, deletedAt: null },
+      select: { id: true },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    return this.prisma.storedFileVersion.findMany({
+      where: { storedFileId: fileId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, mimeType: true, sizeBytes: true, createdAt: true },
+    }).then((versions) => versions.map(({ sizeBytes, ...version }) => ({
+      ...version,
+      sizeBytes: sizeBytes.toString(),
+    })));
+  }
+
+  async getOnlyOfficeDocument(userId: string, fileId: string) {
+    const file = await this.prisma.storedFile.findFirst({
+      where: {
+        id: fileId,
+        userId,
+        workspaceId: null,
+        eventId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        userId: true,
+        objectKey: true,
+        originalName: true,
+        mimeType: true,
+        sizeBytes: true,
+        encrypted: true,
+        initialContentDraft: true,
+      },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    if (file.encrypted) throw new ForbiddenException('Encrypted files cannot be opened in ONLYOFFICE.');
+    const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
+    if (!subscription) throw new NotFoundException('Subscription not found');
+    const plan = await this.plans.currentPlan(subscription);
+    assertPlanFileSize(plan, Number(file.sizeBytes));
+    if (!file.initialContentDraft) await this.plans.requireFeature(plan, 'canEditDocuments');
+    return file;
+  }
+
+  async restoreVersion(userId: string, fileId: string, versionId: string) {
+    const current = await this.prisma.storedFile.findFirst({
+      where: { id: fileId, userId, workspaceId: null, eventId: null, status: StoredFileStatus.READY, deletedAt: null },
+      select: {
+        id: true,
+        objectKey: true,
+        originalName: true,
+        mimeType: true,
+        sizeBytes: true,
+        contentHash: true,
+        encrypted: true,
+        initialContentDraft: true,
+      },
+    });
+    if (!current) throw new NotFoundException('File not found');
+    if (current.encrypted) throw new ForbiddenException('Encrypted files cannot be restored through file history.');
+    const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
+    if (!subscription) throw new NotFoundException('Subscription not found');
+    const plan = await this.plans.currentPlan(subscription);
+    if (!current.initialContentDraft) await this.plans.requireFeature(plan, 'canEditDocuments');
+    let selectedVersion: { objectKey: string; mimeType: string; sizeBytes: bigint; contentHash: string | null } | null = null;
+    await this.prisma.$transaction(async (tx) => {
+      const version = await tx.storedFileVersion.findFirst({
+        where: { id: versionId, storedFileId: fileId },
+      });
+      if (!version) throw new NotFoundException('File version not found');
+      const changed = await tx.storedFile.updateMany({
+        where: { id: fileId, userId, workspaceId: null, objectKey: current.objectKey, sizeBytes: current.sizeBytes, status: StoredFileStatus.READY, deletedAt: null },
+        data: { objectKey: version.objectKey, mimeType: version.mimeType, sizeBytes: version.sizeBytes, contentHash: version.contentHash, ocrText: null },
+      });
+      if (!changed.count) throw new ConflictException('This file changed while restoring its version.');
+      await tx.storedFileVersion.delete({ where: { id: version.id } });
+      await tx.storedFileVersion.create({
+        data: {
+          storedFileId: fileId,
+          objectKey: current.objectKey,
+          mimeType: current.mimeType,
+          sizeBytes: current.sizeBytes,
+          contentHash: current.contentHash,
+          createdByUserId: userId,
+        },
+      });
+      selectedVersion = version;
+    });
+    return {
+      id: current.id,
+      name: current.originalName,
+      mimeType: selectedVersion!.mimeType,
+      sizeBytes: selectedVersion!.sizeBytes.toString(),
     };
   }
 
@@ -1248,10 +1427,21 @@ export class StorageService {
       });
       if (!claimed.count) throw new ConflictException('File deletion is already in progress');
     }
+    const versions = await this.prisma.storedFileVersion.findMany({
+      where: { storedFileId: file.id },
+      select: { objectKey: true, sizeBytes: true },
+    });
+    const deletedVersionKeys: string[] = [];
+    let currentObjectDeleted = false;
     try {
+      for (const version of versions) {
+        await this.objects.delete(version.objectKey);
+        deletedVersionKeys.push(version.objectKey);
+      }
       await this.objects.delete(file.objectKey);
+      currentObjectDeleted = true;
     } catch (error) {
-      if (file.status === StoredFileStatus.READY) {
+      if (file.status === StoredFileStatus.READY && !currentObjectDeleted && deletedVersionKeys.length === 0) {
         try {
           await this.prisma.storedFile.updateMany({
             where: {
@@ -1282,12 +1472,14 @@ export class StorageService {
           },
         });
         if (!deleting) return;
+        const versionBytes = versions.reduce((total, version) => total + version.sizeBytes, 0n);
+        const totalBytes = deleting.sizeBytes + versionBytes;
         const counter = deleting.quotaReserved
           ? { storageReservedBytes: { gte: deleting.sizeBytes } }
-          : { storageUsedBytes: { gte: deleting.sizeBytes } };
+          : { storageUsedBytes: { gte: totalBytes } };
         const data = deleting.quotaReserved
           ? { storageReservedBytes: { decrement: deleting.sizeBytes } }
-          : { storageUsedBytes: { decrement: deleting.sizeBytes } };
+          : { storageUsedBytes: { decrement: totalBytes } };
         const updated = await tx.subscription.updateMany({
           where: { userId, ...counter },
           data,

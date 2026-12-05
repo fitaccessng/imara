@@ -1,8 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEmpty, IsEnum, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min,
+  ValidateIf,
 } from 'class-validator';
-import { WorkspaceTaskStatus } from '@prisma/client';
+import { TaskUrgency, WorkspaceTaskStatus } from '@prisma/client';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 
@@ -25,6 +26,21 @@ export class CreateWorkspaceNoteDto extends AttachmentsDto {
   @Length(1, 50000)
   @Matches(/\S/, { message: 'Body cannot be empty' })
   body!: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isFavorite?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isPinned?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isArchived?: boolean;
+
+  @IsEmpty({ message: 'deletedAt can only be null when creating a note' })
+  deletedAt?: null;
 }
 
 export class UpdateWorkspaceNoteDto extends AttachmentsDto {
@@ -40,6 +56,48 @@ export class UpdateWorkspaceNoteDto extends AttachmentsDto {
   @Length(1, 50000)
   @Matches(/\S/, { message: 'Body cannot be empty' })
   body?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isFavorite?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isPinned?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isArchived?: boolean;
+
+  @IsEmpty({ message: 'Set deletedAt to null to restore a note; use DELETE to move it to trash' })
+  deletedAt?: null;
+}
+
+export class ListWorkspaceNotesQueryDto {
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Length(0, 200)
+  search?: string;
+
+  /** Select the trash view; mutually exclusive with archived. */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  trash?: boolean;
+
+  /** Select archived notes; mutually exclusive with trash. */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  archived?: boolean;
+}
+
+export class PermanentDeleteWorkspaceNoteQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  permanent?: boolean;
 }
 
 export class CreateWorkspaceTaskDto extends AttachmentsDto {
@@ -68,6 +126,10 @@ export class CreateWorkspaceTaskDto extends AttachmentsDto {
   @IsOptional()
   @IsEnum(WorkspaceTaskStatus)
   status?: WorkspaceTaskStatus;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsEnum(TaskUrgency)
+  urgency?: TaskUrgency;
 
   @IsOptional()
   @IsDateString()
@@ -101,6 +163,10 @@ export class UpdateWorkspaceTaskDto extends AttachmentsDto {
   @IsOptional()
   @IsEnum(WorkspaceTaskStatus)
   status?: WorkspaceTaskStatus;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsEnum(TaskUrgency)
+  urgency?: TaskUrgency;
 
   @IsOptional()
   @IsDateString()

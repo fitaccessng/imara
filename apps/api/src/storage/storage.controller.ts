@@ -136,6 +136,23 @@ export class StorageController {
     return this.storage.restoreFile(req.auth.userId, id);
   }
 
+  @Get('files/:id/versions')
+  listFileVersions(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.storage.listVersions(req.auth.userId, id);
+  }
+
+  @Post('files/:id/versions/:versionId/restore')
+  restoreFileVersion(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('versionId', new ParseUUIDPipe({ version: '4' })) versionId: string,
+  ) {
+    return this.storage.restoreVersion(req.auth.userId, id, versionId);
+  }
+
   @Delete('files/:id/permanent')
   @HttpCode(HttpStatus.NO_CONTENT)
   permanentlyDeleteFile(

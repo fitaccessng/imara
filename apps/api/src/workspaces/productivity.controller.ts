@@ -1,10 +1,11 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards,
+  Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
 import { SessionGuard } from '../auth/session.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import {
   CreateWorkspaceNoteDto, CreateWorkspaceTaskDto, UpdateWorkspaceNoteDto, UpdateWorkspaceTaskDto,
+  ListWorkspaceNotesQueryDto, PermanentDeleteWorkspaceNoteQueryDto,
 } from './productivity.dto';
 import { ProductivityService } from './productivity.service';
 
@@ -14,8 +15,12 @@ export class ProductivityController {
   constructor(private readonly productivity: ProductivityService) {}
 
   @Get('notes')
-  listNotes(@Req() req: AuthenticatedRequest, @Param('workspaceId', ParseUUIDPipe) workspaceId: string) {
-    return this.productivity.listNotes(workspaceId, req.auth.userId);
+  listNotes(
+    @Req() req: AuthenticatedRequest,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Query() query: ListWorkspaceNotesQueryDto,
+  ) {
+    return this.productivity.listNotes(workspaceId, req.auth.userId, query);
   }
 
   @Post('notes')
@@ -44,8 +49,19 @@ export class ProductivityController {
     @Req() req: AuthenticatedRequest,
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('noteId', ParseUUIDPipe) noteId: string,
+    @Query() query: PermanentDeleteWorkspaceNoteQueryDto,
   ) {
-    return this.productivity.deleteNote(workspaceId, req.auth.userId, noteId);
+    return this.productivity.deleteNote(workspaceId, req.auth.userId, noteId, query.permanent === true);
+  }
+
+  @Post('notes/:noteId/restore')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  restoreNote(
+    @Req() req: AuthenticatedRequest,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('noteId', ParseUUIDPipe) noteId: string,
+  ) {
+    return this.productivity.restoreNote(workspaceId, req.auth.userId, noteId);
   }
 
   @Get('tasks')

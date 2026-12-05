@@ -52,10 +52,12 @@ describe('NotesService', () => {
 
   it('lists only the authenticated user’s notes and preserves title/body search', async () => {
     findMany.mockResolvedValue([]);
-    await expect(service.list('user-a', 'Budget')).resolves.toEqual([]);
+    await expect(service.list('user-a', { search: 'Budget' })).resolves.toEqual([]);
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         userId: 'user-a',
+        deletedAt: null,
+        isArchived: false,
         OR: [
           { title: { contains: 'Budget', mode: 'insensitive' } },
           { body: { contains: 'Budget', mode: 'insensitive' } },
@@ -64,6 +66,20 @@ describe('NotesService', () => {
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
       include: expect.objectContaining({ attachments: expect.any(Object) }),
     }));
+  });
+
+  it('filters trashed and archived notes explicitly and rejects competing state filters', async () => {
+    findMany.mockResolvedValue([]);
+    await service.list('user-a', { trash: true });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { userId: 'user-a', deletedAt: { not: null } },
+    }));
+    await service.list('user-a', { archived: true });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { userId: 'user-a', deletedAt: null, isArchived: true },
+    }));
+    expect(() => service.list('user-a', { trash: true, archived: false }))
+      .toThrow(BadRequestException);
   });
 
   it('allows only ready, nondeleted personal files as note attachments', async () => {
@@ -98,7 +114,7 @@ describe('NotesService', () => {
       data: [{ userId: 'user-a', noteId: 'note-a', fileId: 'file-a' }],
     });
     expect(result.attachments[0].file).toEqual({
-      id: 'file-a', originalName: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: '123',
+      id: 'file-a', originalName: 'plan.pdf', name: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: '123',
     });
   });
 
@@ -116,20 +132,33 @@ describe('NotesService', () => {
     });
 
     const result = await service.createTask('user-a', {
-      title: 'Review', status: 'IN_PROGRESS', progress: 40, dueAt: date.toISOString(), fileIds: ['file-a'],
+      title: 'Review', status: 'IN_PROGRESS', urgency: 'HIGH', progress: 40,
+      dueAt: date.toISOString(), fileIds: ['file-a'],
     });
     expect(taskCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        userId: 'user-a', creatorId: 'user-a', status: 'IN_PROGRESS', progress: 40, dueAt: date,
+        userId: 'user-a', creatorId: 'user-a', status: 'IN_PROGRESS', urgency: 'HIGH', progress: 40, dueAt: date,
       }),
     }));
     expect(result.attachments[0].file.sizeBytes).toBe('42');
+  });
+
+  it('defaults omitted task urgency to NORMAL', async () => {
+    storedFileFindMany.mockResolvedValue([]);
+    taskCreate.mockResolvedValue({ id: 'task-default' });
+    taskFindUniqueOrThrow.mockResolvedValue({ id: 'task-default', attachments: [] });
+    await service.createTask('user-a', { title: 'Review' });
+    expect(taskCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ urgency: 'NORMAL' }),
+    }));
   });
 
   it('rejects invalid personal task status or progress', async () => {
     await expect(service.createTask('user-a', { title: 'Bad status', status: 'UNKNOWN' as never }))
       .rejects.toBeInstanceOf(BadRequestException);
     await expect(service.updateTask('user-a', 'task-a', { progress: -1 }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.updateTask('user-a', 'task-a', { urgency: 'URGENT' as never }))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(taskCreate).not.toHaveBeenCalled();
     expect(taskUpdateMany).not.toHaveBeenCalled();
@@ -155,13 +184,37 @@ describe('NotesService', () => {
       data: { title: 'Changed' },
     }));
 
-    deleteMany.mockResolvedValue({ count: 0 });
+    updateMany.mockResolvedValue({ count: 0 });
     await expect(service.delete('user-a', 'note-id')).rejects.toBeInstanceOf(NotFoundException);
-    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 'note-id', userId: 'user-a' } });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'note-id', userId: 'user-a', deletedAt: null },
+      data: { deletedAt: expect.any(Date) },
+    });
+  });
+
+  it('restores trashed notes and permits permanent deletion only from trash', async () => {
+    updateMany.mockResolvedValue({ count: 1 });
+    deleteMany.mockResolvedValue({ count: 0 });
+    await service.restore('user-a', 'note-id');
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'note-id', userId: 'user-a', deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    await expect(service.delete('user-a', 'note-id', true)).rejects.toBeInstanceOf(NotFoundException);
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { id: 'note-id', userId: 'user-a', deletedAt: { not: null } },
+    });
   });
 
   it('requires at least one note field when updating', async () => {
     await expect(service.update('user-a', 'note-id', {})).rejects.toBeInstanceOf(BadRequestException);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects client-set trash timestamps while allowing null for restore', async () => {
+    await expect(service.update('user-a', 'note-id', {
+      deletedAt: '2026-12-04T10:00:00.000Z',
+    } as never)).rejects.toBeInstanceOf(BadRequestException);
     expect(updateMany).not.toHaveBeenCalled();
   });
 });
