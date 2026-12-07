@@ -10,6 +10,7 @@ jest.mock('@nestjs/common', () => {
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { WorkspaceMemberStatus } from '@prisma/client';
 import { ProductivityService } from './productivity.service';
+import { sanitizeNoteContent } from '../notes/note-content';
 
 describe('ProductivityService', () => {
   const authorizeWorkspace = jest.fn();
@@ -17,12 +18,29 @@ describe('ProductivityService', () => {
   const storedFileFindMany = jest.fn();
   const workspaceMemberFindFirst = jest.fn();
   const noteFindMany = jest.fn();
+  const noteCreate = jest.fn();
+  const noteFindUniqueOrThrow = jest.fn();
+  const noteFindFirstOrThrow = jest.fn();
   const noteUpdateMany = jest.fn();
   const noteDeleteMany = jest.fn();
+  const noteAttachmentCreateMany = jest.fn();
+  const noteAttachmentDeleteMany = jest.fn();
+  const tx = {
+    workspaceNote: {
+      create: noteCreate, findUniqueOrThrow: noteFindUniqueOrThrow,
+      findFirstOrThrow: noteFindFirstOrThrow, updateMany: noteUpdateMany,
+    },
+    workspaceNoteAttachment: { createMany: noteAttachmentCreateMany, deleteMany: noteAttachmentDeleteMany },
+  };
   const prisma = {
     storedFile: { findMany: storedFileFindMany },
     workspaceMember: { findFirst: workspaceMemberFindFirst },
-    workspaceNote: { findMany: noteFindMany, updateMany: noteUpdateMany, deleteMany: noteDeleteMany },
+    workspaceNote: {
+      findMany: noteFindMany, create: noteCreate, findUniqueOrThrow: noteFindUniqueOrThrow,
+      findFirstOrThrow: noteFindFirstOrThrow, updateMany: noteUpdateMany, deleteMany: noteDeleteMany,
+    },
+    workspaceNoteAttachment: { createMany: noteAttachmentCreateMany, deleteMany: noteAttachmentDeleteMany },
+    $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
   };
   const service = new ProductivityService(
     prisma as never,
@@ -60,6 +78,41 @@ describe('ProductivityService', () => {
     expect(note.attachments[0].file).toMatchObject({
       id: 'file-a', name: 'image.png', mimeType: 'image/png', originalName: 'image.png',
     });
+  });
+
+  it('sanitizes workspace note content on writes and reads legacy unsafe content safely', async () => {
+    const unsafe = '<h3>Agenda</h3><ul><li onclick="evil()">Review <em>draft</em><img src=x onerror=alert(1)></li></ul>';
+    const expected = sanitizeNoteContent(unsafe);
+    noteCreate.mockResolvedValue({ id: 'note-safe' });
+    noteFindUniqueOrThrow.mockResolvedValue({
+      id: 'note-safe', title: 'Agenda', body: unsafe, attachments: [],
+    });
+
+    const created = await service.createNote('workspace-a', 'user-a', { title: 'Agenda', body: unsafe });
+    expect(noteCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ body: expected }),
+    }));
+    expect(created.body).toBe(expected);
+    expect(expected).toContain('<h3>Agenda</h3>');
+    expect(expected).toContain('<li>Review <em>draft</em>');
+    expect(expected).not.toMatch(/onclick|onerror|javascript:/i);
+    expect(expected).not.toContain('<img src="x"');
+
+    noteUpdateMany.mockResolvedValue({ count: 1 });
+    noteFindFirstOrThrow.mockResolvedValue({
+      id: 'note-safe', title: 'Agenda', body: unsafe, attachments: [],
+    });
+    const updated = await service.updateNote('workspace-a', 'user-a', 'note-safe', { body: unsafe });
+    expect(noteUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { body: expected },
+    }));
+    expect(updated.body).toBe(expected);
+
+    noteFindMany.mockResolvedValue([{
+      id: 'legacy-note', body: unsafe, attachments: [],
+    }]);
+    const [legacy] = await service.listNotes('workspace-a', 'user-a');
+    expect(legacy.body).toBe(expected);
   });
 
   it('filters workspace notes by trash or archived state and rejects competing filters', async () => {

@@ -9,6 +9,7 @@ jest.mock('@nestjs/common', () => {
 
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { NotesService } from './notes.service';
+import { sanitizeNoteContent } from './note-content';
 
 describe('NotesService', () => {
   const findMany = jest.fn();
@@ -108,7 +109,6 @@ describe('NotesService', () => {
         file: { id: 'file-a', originalName: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: 123n },
       }],
     });
-
     const result = await service.create('user-a', { title: 'Plan', body: 'Details', fileIds: ['file-a'] });
     expect(noteCreateMany).toHaveBeenCalledWith({
       data: [{ userId: 'user-a', noteId: 'note-a', fileId: 'file-a' }],
@@ -116,6 +116,65 @@ describe('NotesService', () => {
     expect(result.attachments[0].file).toEqual({
       id: 'file-a', originalName: 'plan.pdf', name: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: '123',
     });
+  });
+
+  it('sanitizes personal note content when writing and when returning legacy records', async () => {
+    const unsafe = '<h2>Plan</h2><p onclick="evil()">Keep <strong>formatting</strong><script>alert(1)</script><a href="javascript:alert(2)">bad</a> <a href="https://example.com">safe</a></p>';
+    const expected = sanitizeNoteContent(unsafe);
+    create.mockResolvedValue({ id: 'note-safe' });
+    noteFindUniqueOrThrow.mockResolvedValue({
+      id: 'note-safe', title: 'Plan', body: unsafe, attachments: [],
+    });
+
+    const created = await service.create('user-a', { title: 'Plan', body: unsafe });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ body: expected }),
+    }));
+    expect(created.body).toBe(expected);
+    expect(expected).toContain('<h2>Plan</h2>');
+    expect(expected).toContain('<strong>formatting</strong>');
+    expect(expected).toContain('<a href="https://example.com">safe</a>');
+    expect(expected).not.toMatch(/script|onclick|javascript:/i);
+
+    updateMany.mockResolvedValue({ count: 1 });
+    noteFindFirstOrThrow.mockResolvedValue({
+      id: 'note-safe', title: 'Plan', body: unsafe, attachments: [],
+    });
+    const updated = await service.update('user-a', 'note-safe', { body: unsafe });
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { body: expected },
+    }));
+    expect(updated.body).toBe(expected);
+
+    findMany.mockResolvedValue([{ id: 'legacy-note', body: unsafe, attachments: [] }]);
+    const [legacy] = await service.list('user-a');
+    expect(legacy.body).toBe(expected);
+  });
+
+  it('preserves editor-safe rich formatting and removes unsafe span style values', () => {
+    const clean = sanitizeNoteContent(
+      '<p style="color:red">text</p><span style="color:#ff0000;font-family:Arial;font-size:16px;text-align:center;background:url(javascript:alert(1))">styled</span><span style="color:expression(alert(1))">unsafe</span>',
+    );
+    expect(clean).toContain('<p>text</p>');
+    expect(clean).toContain('color:#ff0000');
+    expect(clean).toContain('font-family:Arial');
+    expect(clean).toContain('font-size:16px');
+    expect(clean).toContain('text-align:center');
+    expect(clean).not.toMatch(/background|javascript:|expression/i);
+
+    const richDocument = sanitizeNoteContent(
+      '<p style="text-align:center">Aligned</p><ol><li><p>Numbered</p></li></ol><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked disabled></label><div><p>Checked</p></div></li></ul><table><tr><th>Task</th><td>Owner</td></tr><tr><td>Review</td><td>Sam</td></tr></table><img src="https://example.com/note.png" alt="Note"><script>alert(1)</script>',
+    );
+    expect(richDocument).toContain('text-align:center');
+    expect(richDocument).toContain('<ol>');
+    expect(richDocument).toContain('Numbered');
+    expect(richDocument).toContain('data-type="taskList"');
+    expect(richDocument).toContain('data-checked="true"');
+    expect(richDocument).toContain('<div><p>Checked</p></div>');
+    expect(richDocument).toContain('Checked');
+    expect(richDocument).toContain('<table>');
+    expect(richDocument).toContain('<img src="https://example.com/note.png" alt="Note"');
+    expect(richDocument).not.toContain('<script>');
   });
 
   it('creates personal tasks with status, progress, due date and owned attachments', async () => {

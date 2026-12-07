@@ -22,6 +22,7 @@ import {
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiRequest } from "../lib/api";
+import { buildPublicAppUrl } from "../lib/public-url";
 import "./documents.css";
 
 type DocumentKind = "FORM" | "AGREEMENT" | "INVOICE";
@@ -384,12 +385,18 @@ export function DocumentStudioPage() {
       const link = await apiRequest<{ token: string }>(`/documents/${document.id}/share`, {
         method: "POST",
       });
-      return { published, token: link.token };
+      return {
+        published,
+        shareUrl: buildPublicAppUrl(
+          `/respond/${encodeURIComponent(link.token)}`,
+          import.meta.env.VITE_PUBLIC_APP_URL,
+          window.location.origin,
+        ),
+      };
     },
-    onSuccess: async ({ published, token }) => {
+    onSuccess: async ({ published, shareUrl }) => {
       setEditing({ ...published, shareActive: true });
-      const publicOrigin = import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin;
-      setShareUrl(`${publicOrigin}/respond/${encodeURIComponent(token)}`);
+      setShareUrl(shareUrl);
       setNotice("Link active");
       setError("");
       await queryClient.invalidateQueries({ queryKey: ["personal-documents"] });

@@ -2606,6 +2606,13 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
 .docx-page-preview { position: relative; min-height: 0; flex: 1; overflow: auto; background: #e9edef; }
 .docx-preview-styles { display: none; }
 .docx-preview-loading { position: sticky; top: 12px; z-index: 3; width: fit-content; margin: 12px auto; border: 1px solid #e5eaf0; border-radius: 6px; background: #fff; padding: 9px 13px; color: #718096; font-size: 12px; text-align: center; }
+.docx-viewer-toolbar { position: sticky; top: 0; z-index: 4; display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #dfe5e1; background: rgb(250 251 250 / 96%); padding: 5px 14px; color: #526259; font-size: 11px; backdrop-filter: blur(10px); }
+.docx-viewer-page-controls, .docx-viewer-zoom-controls { display: flex; align-items: center; gap: 7px; }
+.docx-viewer-toolbar button { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid #e0e6e1; border-radius: 7px; background: #fff; color: #526259; }
+.docx-viewer-toolbar button:hover:not(:disabled) { border-color: #b7d0be; color: #16834a; }
+.docx-viewer-toolbar button:disabled { color: #b9c1bb; cursor: not-allowed; }
+.docx-viewer-page-controls span { min-width: 90px; text-align: center; }
+.docx-viewer-zoom-controls span { min-width: 38px; color: #34463a; font-variant-numeric: tabular-nums; text-align: center; }
 .docx-preview-pages > .imara-docx-wrapper { width: max-content; min-width: 100%; align-items: flex-start; gap: 18px; padding: 24px; background: #e9edef; }
 .docx-preview-pages .imara-docx { margin: 0 auto; box-shadow: 0 2px 12px rgba(25,42,36,.16); }
 .office-slide-preview { display: flex; flex-direction: column; align-items: center; gap: 18px; overflow: auto; padding: 0 24px 24px; }
@@ -2618,6 +2625,9 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
 @media (max-width: 760px) {
   .file-viewer-dialog { width: calc(100vw - 24px); height: calc(100dvh - 24px); }
   .file-viewer-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 12px; }
+  .docx-viewer-toolbar { min-height: 42px; padding-inline: 8px; }
+  .docx-viewer-toolbar button { width: 36px; height: 36px; }
+  .docx-preview-pages > .imara-docx-wrapper { padding: 16px 8px; }
   .file-viewer-actions { grid-column: 1 / -1; width: 100%; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
   .file-viewer-actions .button, .file-viewer-actions .icon-button { flex: none; white-space: nowrap; }
 }

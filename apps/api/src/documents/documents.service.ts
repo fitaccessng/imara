@@ -365,6 +365,7 @@ export class DocumentsService {
         id: true, type: true, title: true, description: true, content: true,
         published: true, publishedAt: true, revokedAt: true, createdAt: true, updatedAt: true,
         tokenHash: true, _count: { select: { responses: true } },
+        shareTokens: { select: { id: true }, take: 1 },
       },
     });
     const agreementCounts = await Promise.all(documents
@@ -373,7 +374,7 @@ export class DocumentsService {
         where: { documentId: document.id, signedAt: { not: null } },
       })] as const));
     const signedCountByDocument = new Map(agreementCounts);
-    return documents.map(({ tokenHash, ...document }) => ({
+    return documents.map(({ tokenHash, shareTokens, ...document }) => ({
       id: document.id,
       type: document.type,
       title: document.title,
@@ -381,7 +382,7 @@ export class DocumentsService {
       content: document.content,
       published: document.published,
       publishedAt: document.publishedAt,
-      shareActive: Boolean(tokenHash && document.published && !document.revokedAt),
+      shareActive: Boolean((tokenHash || shareTokens.length) && document.published && !document.revokedAt),
       createdAt: document.createdAt,
       updatedAt: document.updatedAt,
       // Agreements count completed signatures; forms count submissions; invoices have no responses.
@@ -410,18 +411,21 @@ export class DocumentsService {
 
   async get(ownerId: string, id: string) {
     const document = await this.ownedDocument(ownerId, id);
-    const responseCount = document.type === PersonalDocumentType.INVOICE ? 0
-      : await this.prisma.personalDocumentResponse.count({
+    const [responseCount, shareTokens] = await Promise.all([
+      document.type === PersonalDocumentType.INVOICE ? 0
+        : this.prisma.personalDocumentResponse.count({
         where: {
           documentId: id,
           signedAt: document.type === PersonalDocumentType.AGREEMENT ? { not: null } : null,
         },
-      });
+        }),
+      this.prisma.personalDocumentShareToken.findMany({ where: { documentId: id }, select: { id: true }, take: 1 }),
+    ]);
     return {
       id: document.id, type: document.type, title: document.title,
       description: document.description, content: document.content,
       published: document.published, publishedAt: document.publishedAt,
-      shareActive: Boolean(document.tokenHash && document.published && !document.revokedAt),
+      shareActive: Boolean((document.tokenHash || shareTokens.length) && document.published && !document.revokedAt),
       createdAt: document.createdAt, updatedAt: document.updatedAt, responseCount,
     };
   }
@@ -472,27 +476,44 @@ export class DocumentsService {
     this.validateContent(document.type, document.content, true);
     const { token, tokenHash } = this.createToken();
     const publishedAt = new Date();
-    const result = await this.prisma.personalDocument.updateMany({
-      where: { id, ownerId, updatedAt: document.updatedAt },
-      data: {
-        tokenHash, revokedAt: null, published: true, publishedAt, updatedAt: publishedAt,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      if (document.tokenHash && document.published && !document.revokedAt) {
+        await tx.personalDocumentShareToken.upsert({
+          where: { tokenHash: document.tokenHash },
+          create: { documentId: id, tokenHash: document.tokenHash },
+          update: {},
+        });
+      }
+      const result = await tx.personalDocument.updateMany({
+        where: { id, ownerId, updatedAt: document.updatedAt },
+        data: {
+          tokenHash, revokedAt: null, published: true, publishedAt, updatedAt: publishedAt,
+        },
+      });
+      if (!result.count) this.badRequest('Document changed while publishing; retry the share action');
+      await tx.personalDocumentShareToken.create({ data: { documentId: id, tokenHash } });
     });
-    if (!result.count) this.badRequest('Document changed while publishing; retry the share action');
     return { token };
   }
 
   async revokeShare(ownerId: string, id: string) {
     await this.ownedDocument(ownerId, id);
-    await this.prisma.personalDocument.update({
-      where: { id }, data: { tokenHash: null, revokedAt: new Date(), published: false, publishedAt: null },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.personalDocumentShareToken.deleteMany({ where: { documentId: id } });
+      await tx.personalDocument.update({
+        where: { id }, data: { tokenHash: null, revokedAt: new Date(), published: false, publishedAt: null },
+      });
     });
   }
 
   private async publicDocument(token: string) {
     const tokenHash = this.hashToken(token);
     const document = await this.prisma.personalDocument.findFirst({
-      where: { tokenHash, published: true, revokedAt: null },
+      where: {
+        OR: [{ tokenHash }, { shareTokens: { some: { tokenHash } } }],
+        published: true,
+        revokedAt: null,
+      },
       select: { id: true, type: true, title: true, description: true, content: true },
     });
     if (!document) throw new NotFoundException('Document not found');

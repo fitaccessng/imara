@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PersonalTaskStatus, StoredFileStatus, TaskUrgency } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateNoteDto, CreatePersonalTaskDto, UpdateNoteDto, UpdatePersonalTaskDto } from './notes.dto';
+import { sanitizeNoteContent } from './note-content';
 
 const fileSelect = { id: true, originalName: true, mimeType: true, sizeBytes: true } as const;
 const attachmentFilter = {
@@ -31,8 +32,10 @@ export class NotesService {
   }
 
   private present<T extends { attachments: Array<{ file: { originalName: string; sizeBytes: bigint } }> }>(item: T) {
+    const body = 'body' in item && typeof item.body === 'string' ? sanitizeNoteContent(item.body) : undefined;
     return {
       ...item,
+      ...(body !== undefined ? { body } : {}),
       attachments: item.attachments.map(({ file, ...attachment }) => ({
         ...attachment,
         file: { ...file, name: file.originalName, sizeBytes: file.sizeBytes.toString() },
@@ -98,7 +101,7 @@ export class NotesService {
     return this.prisma.$transaction(async (tx) => {
       const note = await tx.personalNote.create({
         data: {
-          userId, title: dto.title, body: dto.body,
+          userId, title: dto.title, body: sanitizeNoteContent(dto.body),
           isFavorite: dto.isFavorite, isPinned: dto.isPinned, isArchived: dto.isArchived,
           deletedAt: null,
         },
@@ -137,7 +140,7 @@ export class NotesService {
         where: { id, userId },
         data: {
           ...(dto.title !== undefined ? { title: dto.title } : {}),
-          ...(dto.body !== undefined ? { body: dto.body } : {}),
+          ...(dto.body !== undefined ? { body: sanitizeNoteContent(dto.body) } : {}),
           ...(dto.isFavorite !== undefined ? { isFavorite: dto.isFavorite } : {}),
           ...(dto.isPinned !== undefined ? { isPinned: dto.isPinned } : {}),
           ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),

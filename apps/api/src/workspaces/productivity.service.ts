@@ -9,6 +9,7 @@ import {
   CreateWorkspaceNoteDto, CreateWorkspaceTaskDto, ListWorkspaceNotesQueryDto,
   UpdateWorkspaceNoteDto, UpdateWorkspaceTaskDto,
 } from './productivity.dto';
+import { sanitizeNoteContent } from '../notes/note-content';
 
 const fileSelect = { id: true, originalName: true, mimeType: true, sizeBytes: true } as const;
 const noteInclude = { attachments: { include: { file: { select: fileSelect } } } } as const;
@@ -78,8 +79,10 @@ export class ProductivityService {
   }
 
   private presentAttachments<T extends { attachments: Array<{ file: { originalName: string; sizeBytes: bigint } }> }>(item: T) {
+    const body = 'body' in item && typeof item.body === 'string' ? sanitizeNoteContent(item.body) : undefined;
     return {
       ...item,
+      ...(body !== undefined ? { body } : {}),
       attachments: item.attachments.map(({ file, ...attachment }) => ({
         ...attachment,
         file: { ...file, name: file.originalName, sizeBytes: file.sizeBytes.toString() },
@@ -142,7 +145,7 @@ export class ProductivityService {
     return this.prisma.$transaction(async (tx) => {
       const note = await tx.workspaceNote.create({
         data: {
-          workspaceId, authorId: userId, title: dto.title, body: dto.body,
+          workspaceId, authorId: userId, title: dto.title, body: sanitizeNoteContent(dto.body),
           isFavorite: dto.isFavorite, isPinned: dto.isPinned, isArchived: dto.isArchived,
           deletedAt: null,
         },
@@ -173,7 +176,7 @@ export class ProductivityService {
         where: { id: noteId, workspaceId },
         data: {
           ...(dto.title !== undefined ? { title: dto.title } : {}),
-          ...(dto.body !== undefined ? { body: dto.body } : {}),
+          ...(dto.body !== undefined ? { body: sanitizeNoteContent(dto.body) } : {}),
           ...(dto.isFavorite !== undefined ? { isFavorite: dto.isFavorite } : {}),
           ...(dto.isPinned !== undefined ? { isPinned: dto.isPinned } : {}),
           ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),

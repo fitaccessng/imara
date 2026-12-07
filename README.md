@@ -161,7 +161,11 @@ document root assigned to `www.useimara.space` in cPanel's Domains page. Point t
 domain's DNS at the server using the exact record/target shown by Namecheap or
 your DNS provider, then enable HTTPS in cPanel. The `.htaccess` file disables
 directory indexes and routes client-side pages back to `index.html`. The current
-directory listing indicates the built files are not in the active document root.
+build output includes this rule; a LiteSpeed/Apache 404 on `/respond/<token>` or
+`/form/<token>` means the files or rewrite rules are not active in that domain's
+document root. Configure `useimara.space` to serve the same SPA document root as
+`www.useimara.space`; generated public links use the `www` host. Verify both a
+direct deep-link load and a browser refresh after each web deployment.
 
 ### Viewing and editing documents
 

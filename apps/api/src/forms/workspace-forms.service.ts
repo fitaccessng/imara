@@ -119,10 +119,12 @@ export class WorkspaceFormsService {
       select: {
         id: true, workspaceId: true, ownerUserId: true, title: true, description: true, schema: true,
         publishedAt: true, revokedAt: true, createdAt: true, updatedAt: true, tokenHash: true,
+        shareTokens: { select: { id: true }, take: 1 },
         _count: { select: { responses: true } },
       },
-    }).then((forms) => forms.map(({ tokenHash, _count, ownerUserId: _ownerUserId, ...form }) => ({
-      ...form, shareActive: Boolean(tokenHash && form.publishedAt && !form.revokedAt), responseCount: _count.responses,
+    }).then((forms) => forms.map(({ tokenHash, shareTokens, _count, ownerUserId: _ownerUserId, ...form }) => ({
+      ...form, shareActive: Boolean((tokenHash || shareTokens.length) && form.publishedAt && !form.revokedAt),
+      responseCount: _count.responses,
     })));
   }
 
@@ -174,9 +176,16 @@ export class WorkspaceFormsService {
     const form = await this.ownedForm(workspaceId, formId);
     const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
     this.ensureManager(member.role, form.ownerUserId, userId);
-    const responseCount = await this.prisma.workspaceFormResponse.count({ where: { workspaceId, formId } });
+    const [responseCount, shareTokens] = await Promise.all([
+      this.prisma.workspaceFormResponse.count({ where: { workspaceId, formId } }),
+      this.prisma.workspaceFormShareToken.findMany({ where: { workspaceId, formId }, select: { id: true }, take: 1 }),
+    ]);
     const { tokenHash, ownerUserId: _ownerUserId, ...safeForm } = form;
-    return { ...safeForm, shareActive: Boolean(tokenHash && form.publishedAt && !form.revokedAt), responseCount };
+    return {
+      ...safeForm,
+      shareActive: Boolean((tokenHash || shareTokens.length) && form.publishedAt && !form.revokedAt),
+      responseCount,
+    };
   }
 
   async delete(workspaceId: string, userId: string, formId: string) {
@@ -194,11 +203,25 @@ export class WorkspaceFormsService {
     const token = randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256').update(token).digest('hex');
     const now = new Date();
-    const result = await this.prisma.workspaceForm.updateMany({
-      where: { workspaceId, id: formId, updatedAt: form.updatedAt },
-      data: { tokenHash, revokedAt: null, publishedAt: form.publishedAt ?? now, updatedAt: now },
+    await this.prisma.$transaction(async (tx) => {
+      // Adopt an existing active legacy hash before rotating tokenHash so its
+      // issued URL remains valid alongside all subsequent links.
+      if (form.tokenHash && !form.revokedAt && form.publishedAt) {
+        await tx.workspaceFormShareToken.upsert({
+          where: { tokenHash: form.tokenHash },
+          create: { workspaceId, formId, tokenHash: form.tokenHash },
+          update: {},
+        });
+      }
+      const result = await tx.workspaceForm.updateMany({
+        where: { workspaceId, id: formId, updatedAt: form.updatedAt },
+        data: { tokenHash, revokedAt: null, publishedAt: form.publishedAt ?? now, updatedAt: now },
+      });
+      if (!result.count) this.badRequest('Form changed while it was being published; retry');
+      await tx.workspaceFormShareToken.create({
+        data: { workspaceId, formId, tokenHash },
+      });
     });
-    if (!result.count) this.badRequest('Form changed while it was being published; retry');
     return { token };
   }
 
@@ -206,8 +229,11 @@ export class WorkspaceFormsService {
     const member = await this.authorize(workspaceId, userId, true);
     const form = await this.ownedForm(workspaceId, formId);
     this.ensureManager(member.role, form.ownerUserId, userId);
-    await this.prisma.workspaceForm.update({
-      where: { id: formId }, data: { tokenHash: null, revokedAt: new Date(), publishedAt: null },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspaceFormShareToken.deleteMany({ where: { workspaceId, formId } });
+      await tx.workspaceForm.update({
+        where: { id: formId }, data: { tokenHash: null, revokedAt: new Date(), publishedAt: null },
+      });
     });
   }
 
@@ -226,7 +252,14 @@ export class WorkspaceFormsService {
     if (!TOKEN_PATTERN.test(token)) throw new NotFoundException('Form not found');
     const tokenHash = createHash('sha256').update(token).digest('hex');
     const form = await this.prisma.workspaceForm.findFirst({
-      where: { tokenHash, publishedAt: { not: null }, revokedAt: null },
+      where: {
+        OR: [
+          { tokenHash },
+          { shareTokens: { some: { tokenHash } } },
+        ],
+        publishedAt: { not: null },
+        revokedAt: null,
+      },
       select: {
         id: true, title: true, description: true, schema: true, workspaceId: true,
         workspace: { select: { ownerUserId: true } },

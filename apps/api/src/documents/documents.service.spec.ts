@@ -25,12 +25,19 @@ describe('DocumentsService', () => {
         updateMany: jest.fn(),
         delete: jest.fn(),
       },
+      personalDocumentShareToken: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn(),
+        create: jest.fn(),
+        deleteMany: jest.fn(),
+      },
       personalDocumentResponse: {
         create: jest.fn(),
         findMany: jest.fn(),
         count: jest.fn(),
       },
     };
+    prisma.$transaction = jest.fn((callback: (tx: typeof prisma) => unknown) => callback(prisma));
     service = new DocumentsService(prisma);
   });
 
@@ -343,6 +350,77 @@ describe('DocumentsService', () => {
     expect(prisma.personalDocument.updateMany.mock.calls[0][0].data.tokenHash).toHaveLength(64);
     expect(prisma.personalDocument.updateMany.mock.calls[0][0].data.tokenHash).not.toBe(result.token);
     expect(prisma.personalDocument.updateMany.mock.calls[0][0].data.published).toBe(true);
+    expect(prisma.personalDocumentShareToken.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ documentId: 'document-id', tokenHash: expect.any(String) }),
+    });
+    expect(JSON.stringify(prisma.personalDocumentShareToken.create.mock.calls)).not.toContain(result.token);
+  });
+
+  it('keeps previously shared personal document links active until sharing is revoked', async () => {
+    prisma.personalDocument.findFirst.mockResolvedValue({
+      id: 'document-id',
+      ownerId: 'owner-id',
+      type: PersonalDocumentType.FORM,
+      content: { questions: [{ id: 'q1', prompt: 'Question', type: 'SHORT_ANSWER', required: false }] },
+      published: true,
+      publishedAt: new Date(),
+      tokenHash: 'a'.repeat(64),
+      revokedAt: null,
+      updatedAt: new Date(),
+    });
+    prisma.personalDocument.updateMany.mockResolvedValue({ count: 1 });
+    prisma.personalDocumentShareToken.create.mockResolvedValue({});
+
+    await service.share('owner-id', 'document-id');
+
+    expect(prisma.personalDocumentShareToken.upsert).toHaveBeenCalledWith({
+      where: { tokenHash: 'a'.repeat(64) },
+      create: { documentId: 'document-id', tokenHash: 'a'.repeat(64) },
+      update: {},
+    });
+    expect(prisma.personalDocumentShareToken.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('revokes every personal document share token together', async () => {
+    prisma.personalDocument.findFirst.mockResolvedValue({
+      id: 'document-id',
+      ownerId: 'owner-id',
+      type: PersonalDocumentType.FORM,
+    });
+    prisma.personalDocumentShareToken.deleteMany.mockResolvedValue({ count: 2 });
+    prisma.personalDocument.update.mockResolvedValue({});
+
+    await service.revokeShare('owner-id', 'document-id');
+
+    expect(prisma.personalDocumentShareToken.deleteMany).toHaveBeenCalledWith({
+      where: { documentId: 'document-id' },
+    });
+    expect(prisma.personalDocument.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ tokenHash: null, published: false }),
+    }));
+  });
+
+  it('looks up public documents by either legacy token hash or retained share hash', async () => {
+    prisma.personalDocument.findFirst.mockResolvedValue({
+      id: 'document-id',
+      type: PersonalDocumentType.FORM,
+      title: 'Public form',
+      description: null,
+      content: { questions: [] },
+    });
+
+    await service.getPublic('a'.repeat(43));
+
+    expect(prisma.personalDocument.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        OR: [
+          { tokenHash: expect.any(String) },
+          { shareTokens: { some: { tokenHash: expect.any(String) } } },
+        ],
+        published: true,
+        revokedAt: null,
+      },
+    }));
   });
 
   it('validates typed email and numeric form answers', async () => {

@@ -8,7 +8,8 @@ jest.mock('@nestjs/common', () => {
   };
 });
 
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { WorkspaceFormsService } from './workspace-forms.service';
 
 describe('WorkspaceFormsService', () => {
@@ -18,22 +19,33 @@ describe('WorkspaceFormsService', () => {
   const formFindMany = jest.fn();
   const formCreate = jest.fn();
   const formUpdateMany = jest.fn();
+  const formUpdate = jest.fn();
   const responseCreate = jest.fn();
   const formUploadCreate = jest.fn();
   const formUploadFindFirst = jest.fn();
   const formUploadUpdateMany = jest.fn();
+  const shareTokenCreate = jest.fn();
+  const shareTokenUpsert = jest.fn();
+  const shareTokenDeleteMany = jest.fn();
+  const shareTokenFindMany = jest.fn();
   const storageUpload = jest.fn();
   const storageDelete = jest.fn();
   const tx = {
     workspaceFormResponse: { create: responseCreate },
     workspaceFormUpload: { updateMany: formUploadUpdateMany },
+    workspaceForm: { updateMany: formUpdateMany, update: formUpdate },
+    workspaceFormShareToken: {
+      create: shareTokenCreate, upsert: shareTokenUpsert, deleteMany: shareTokenDeleteMany,
+    },
   };
   const prisma = {
     workspaceForm: {
-      findFirst: formFindFirst, findMany: formFindMany, create: formCreate, updateMany: formUpdateMany,
+      findFirst: formFindFirst, findMany: formFindMany, create: formCreate,
+      updateMany: formUpdateMany, update: formUpdate,
     },
     workspaceFormResponse: { create: responseCreate, count: jest.fn(), findMany: jest.fn() },
     workspaceFormUpload: { create: formUploadCreate, findFirst: formUploadFindFirst, updateMany: formUploadUpdateMany },
+    workspaceFormShareToken: { findMany: shareTokenFindMany },
     $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
   };
   const service = new WorkspaceFormsService(
@@ -61,12 +73,21 @@ describe('WorkspaceFormsService', () => {
     });
     responseCreate.mockResolvedValue({ id: 'response-id', submittedAt: new Date('2026-01-01T00:00:00Z') });
 
-    await expect(service.getPublic('a'.repeat(43))).resolves.toEqual({
+    const token = 'a'.repeat(43);
+    await expect(service.getPublic(token)).resolves.toEqual({
       id: 'form-id', title: 'Inquiry', description: null, schema,
     });
-    await expect(service.submit('a'.repeat(43), {
+    await expect(service.submit(token, {
       name: ' Ada ', email: 'ADA@example.com', answers: { email: 'USER@example.com', amount: 0 },
     })).resolves.toEqual({ id: 'response-id', submittedAt: new Date('2026-01-01T00:00:00Z') });
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const publicFormLookup = {
+      OR: [{ tokenHash }, { shareTokens: { some: { tokenHash } } }],
+      publishedAt: { not: null },
+      revokedAt: null,
+    };
+    expect(formFindFirst).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: publicFormLookup }));
+    expect(formFindFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: publicFormLookup }));
     expect(responseCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         workspaceId: 'workspace-id', formId: 'form-id', respondentName: 'Ada',
@@ -75,6 +96,41 @@ describe('WorkspaceFormsService', () => {
       select: { id: true, submittedAt: true },
     }));
     expect(JSON.stringify(await service.getPublic('a'.repeat(43)))).not.toContain('ownerUserId');
+  });
+
+  it('rejects malformed public tokens without querying forms or creating responses', async () => {
+    for (const token of ['a'.repeat(42), 'a'.repeat(44), `${'a'.repeat(42)}=`]) {
+      await expect(service.getPublic(token)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.submit(token, {
+        name: 'Ada', email: 'ada@example.com', answers: {},
+      })).rejects.toBeInstanceOf(NotFoundException);
+    }
+
+    expect(formFindFirst).not.toHaveBeenCalled();
+    expect(responseCreate).not.toHaveBeenCalled();
+  });
+
+  it('marks forms active from either new share tokens or the legacy tokenHash', async () => {
+    formFindMany.mockResolvedValue([
+      {
+        id: 'new-token-form', publishedAt: new Date(), revokedAt: null, tokenHash: null,
+        shareTokens: [{ id: 'share-token-id' }], _count: { responses: 0 },
+      },
+      {
+        id: 'legacy-form', publishedAt: new Date(), revokedAt: null, tokenHash: 'a'.repeat(64),
+        shareTokens: [], _count: { responses: 1 },
+      },
+      {
+        id: 'revoked-form', publishedAt: new Date(), revokedAt: new Date(), tokenHash: 'b'.repeat(64),
+        shareTokens: [], _count: { responses: 2 },
+      },
+    ]);
+
+    await expect(service.list('workspace-id', 'owner-id')).resolves.toEqual([
+      expect.objectContaining({ id: 'new-token-form', shareActive: true }),
+      expect.objectContaining({ id: 'legacy-form', shareActive: true }),
+      expect.objectContaining({ id: 'revoked-form', shareActive: false }),
+    ]);
   });
 
   it('rejects unknown, invalid and missing required answers before writing a response', async () => {
@@ -105,7 +161,55 @@ describe('WorkspaceFormsService', () => {
     const update = formUpdateMany.mock.calls[0][0];
     expect(update.data.tokenHash).toMatch(/^[a-f0-9]{64}$/);
     expect(update.data.tokenHash).not.toBe(result.token);
+    expect(shareTokenCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        workspaceId: 'workspace-id', formId: 'form-id',
+        tokenHash: createHash('sha256').update(result.token).digest('hex'),
+      }),
+    });
+    expect(JSON.stringify(shareTokenCreate.mock.calls)).not.toContain(result.token);
     expect(update.data.revokedAt).toBeNull();
+  });
+
+  it('keeps successive share links active and adopts legacy active hashes', async () => {
+    const legacyHash = 'b'.repeat(64);
+    const firstForm = {
+      id: 'form-id', workspaceId: 'workspace-id', ownerUserId: 'owner-id', schema,
+      publishedAt: new Date('2026-01-01T00:00:00Z'), revokedAt: null,
+      tokenHash: legacyHash, updatedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    const secondForm = { ...firstForm, tokenHash: null, updatedAt: new Date('2026-01-02T00:00:00Z') };
+    formFindFirst.mockResolvedValueOnce(firstForm).mockResolvedValueOnce(secondForm);
+    formUpdateMany.mockResolvedValue({ count: 1 });
+
+    const first = await service.share('workspace-id', 'owner-id', 'form-id');
+    const second = await service.share('workspace-id', 'owner-id', 'form-id');
+
+    expect(first.token).not.toBe(second.token);
+    expect(shareTokenUpsert).toHaveBeenCalledWith({
+      where: { tokenHash: legacyHash },
+      create: { workspaceId: 'workspace-id', formId: 'form-id', tokenHash: legacyHash },
+      update: {},
+    });
+    expect(shareTokenCreate).toHaveBeenCalledTimes(2);
+    const storedHashes = shareTokenCreate.mock.calls.map(([args]) => args.data.tokenHash);
+    expect(storedHashes).toEqual([
+      createHash('sha256').update(first.token).digest('hex'),
+      createHash('sha256').update(second.token).digest('hex'),
+    ]);
+    expect(formUpdateMany.mock.calls.map(([args]) => args.data.tokenHash)).toEqual(storedHashes);
+  });
+
+  it('revokes the compatibility token and all multi-token links on disable', async () => {
+    formFindFirst.mockResolvedValue({
+      id: 'form-id', workspaceId: 'workspace-id', ownerUserId: 'owner-id', tokenHash: 'a'.repeat(64),
+    });
+    await service.revoke('workspace-id', 'owner-id', 'form-id');
+    expect(shareTokenDeleteMany).toHaveBeenCalledWith({ where: { workspaceId: 'workspace-id', formId: 'form-id' } });
+    expect(formUpdate).toHaveBeenCalledWith({
+      where: { id: 'form-id' },
+      data: { tokenHash: null, revokedAt: expect.any(Date), publishedAt: null },
+    });
   });
 
   it('honors write restrictions and rejects malformed form schemas', async () => {

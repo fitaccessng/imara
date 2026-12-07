@@ -457,9 +457,20 @@ model PersonalDocument {
   updatedAt   DateTime                   @updatedAt
   owner       User                       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   responses   PersonalDocumentResponse[]
+  shareTokens PersonalDocumentShareToken[]
 
   @@index([ownerId, updatedAt])
   @@index([type, published, revokedAt])
+}
+
+model PersonalDocumentShareToken {
+  id         String           @id @default(uuid()) @db.Uuid
+  documentId String           @db.Uuid
+  tokenHash  String           @unique @db.Char(64)
+  createdAt  DateTime         @default(now())
+  document   PersonalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, createdAt])
 }
 
 model PersonalDocumentResponse {
@@ -1238,9 +1249,21 @@ model WorkspaceForm {
   owner       User                    @relation("WorkspaceFormOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
   responses   WorkspaceFormResponse[]
   uploads     WorkspaceFormUpload[]
+  shareTokens WorkspaceFormShareToken[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId, updatedAt])
+}
+
+model WorkspaceFormShareToken {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @db.Uuid
+  formId      String        @db.Uuid
+  tokenHash   String        @unique @db.Char(64)
+  createdAt   DateTime      @default(now())
+  form        WorkspaceForm @relation(fields: [workspaceId, formId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@index([workspaceId, formId])
 }
 
 model WorkspaceFormResponse {

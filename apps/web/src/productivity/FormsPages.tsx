@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clipboard, Eye, FilePlus2, Link2, Plus, Trash2 } from "lucide-react";
 import { useParams } from "react-router-dom";
 import { apiRequest } from "../lib/api";
+import { buildPublicAppUrl } from "../lib/public-url";
 import { PageShell } from "../pages/PageShell";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
 import type { FormQuestion, FormQuestionType, FormResponse, WorkspaceForm } from "./types";
@@ -41,6 +42,14 @@ function cleanQuestion(question: QuestionDraft): FormQuestion {
     prompt: clean.prompt.trim(),
     ...(choiceType ? { choices: choicesText.split("\n").map((choice) => choice.trim()).filter(Boolean) } : {}),
   };
+}
+
+function publicFormUrl(token: string): string {
+  return buildPublicAppUrl(
+    `/form/${encodeURIComponent(token)}`,
+    import.meta.env.VITE_PUBLIC_APP_URL,
+    window.location.origin,
+  );
 }
 
 export function FormsPage() {
@@ -88,9 +97,13 @@ export function FormsPage() {
   const share = useMutation({
     mutationFn: (formId: string) => apiRequest<{ token: string }>(`${basePath}/${formId}/share`, { method: "POST" }),
     onSuccess: async ({ token }) => {
-      const publicOrigin = import.meta.env.PROD ? "https://www.useimara.space" : window.location.origin;
-      setShareLink(`${publicOrigin}/form/${token}`);
-      setMessage("A new public link is ready. Sharing again replaces the previous link.");
+      try {
+        setShareLink(publicFormUrl(token));
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "The public form URL is not configured correctly.");
+        return;
+      }
+      setMessage("A new public link is ready. Earlier links stay active until sharing is disabled.");
       await queryClient.invalidateQueries({ queryKey: ["workspace-forms", workspaceId] });
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The share link could not be created."),
