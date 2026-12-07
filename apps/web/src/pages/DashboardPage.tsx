@@ -22,7 +22,6 @@ import {
   NotebookPen,
   ShieldCheck,
   Upload,
-  Video,
   WandSparkles,
   Clock3,
 } from "lucide-react";
@@ -100,7 +99,6 @@ const businessTools = [
   { title: "Business workspace", path: "/workspace", icon: Building2 },
   { title: "Shared notes", path: "/workspace/notes", icon: NotebookPen },
   { title: "Shared tasks", path: "/workspace/tasks", icon: ListTodo },
-  { title: "Meetings", path: "/workspace/meetings", icon: Video },
   { title: "Forms", path: "/workspace/forms", icon: ClipboardCheck },
   { title: "Shared files", path: "/workspace", icon: FileText },
   { title: "Team calendar", path: "/workspace/calendar", icon: CalendarDays },
@@ -160,14 +158,6 @@ const quickTools = [
     iconBg: "bg-[#EEF3FF]",
     iconColor: "text-[#5278D9]",
     to: "/tasks",
-  },
-  {
-    title: "Meetings",
-    description: "Capture decisions and actions",
-    icon: Video,
-    iconBg: "bg-[#FFF1E8]",
-    iconColor: "text-[#E78A4B]",
-    to: "/meetings",
   },
   {
     title: "File requests",

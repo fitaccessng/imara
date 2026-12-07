@@ -17,7 +17,6 @@ import {
   LockKeyhole,
   LogOut,
   ListTodo,
-  Mic,
   LifeBuoy,
   MailPlus,
   MessageCircle,
@@ -518,9 +517,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NavLink to="/tasks" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <ListTodo size={17} strokeWidth={1.8} /><span>Tasks</span>
           </NavLink>
-          <NavLink to="/meetings" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
-            <Mic size={17} strokeWidth={1.8} /><span>Meetings</span>
-          </NavLink>
           <NavLink to="/favorites" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <Star size={17} strokeWidth={1.8} /><span>Favourites</span>
           </NavLink>
@@ -562,9 +558,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to={businessHref("/workspace/tasks")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
               <ListTodo size={17} strokeWidth={1.8} /><span>Shared tasks</span>
-            </NavLink>
-            <NavLink to={businessHref("/workspace/meetings")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
-              <Mic size={17} strokeWidth={1.8} /><span>Meetings</span>
             </NavLink>
             <NavLink to={businessHref("/workspace/forms")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
               <ClipboardList size={17} strokeWidth={1.8} /><span>Forms</span>
