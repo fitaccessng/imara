@@ -9,11 +9,13 @@ import { DeviceBackupService } from './device-backup.service';
 import { VaultController } from './vault.controller';
 import { VaultService } from './vault.service';
 import { VaultPlaintextGuard } from './vault-plaintext.guard';
+import { PersonalBackupController } from './personal-backup.controller';
+import { PersonalBackupService } from './personal-backup.service';
 
 @Module({
   imports: [PlanCatalogueModule],
-  controllers: [StorageController, DeviceBackupController, VaultController],
-  providers: [StorageService, ObjectStorageService, DeviceBackupService, VaultService, VaultPlaintextGuard, SessionGuard],
+  controllers: [StorageController, DeviceBackupController, VaultController, PersonalBackupController],
+  providers: [StorageService, ObjectStorageService, DeviceBackupService, VaultService, PersonalBackupService, VaultPlaintextGuard, SessionGuard],
   exports: [StorageService, ObjectStorageService],
 })
 export class StorageModule {}

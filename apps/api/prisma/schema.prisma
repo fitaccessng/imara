@@ -72,6 +72,7 @@ model WorkspaceTask {
   @@unique([workspaceId, id])
   @@index([workspaceId, status, dueAt])
   @@index([workspaceId, assigneeUserId, status])
+  @@index([workspaceId, dueAt, updatedAt(sort: Desc), id])
   @@index([creatorId, createdAt])
 }
 
@@ -217,6 +218,19 @@ enum StoredFileStatus {
   UPLOADING
   READY
   DELETING
+}
+
+enum PersonalBackupStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum PersonalBackupItemStatus {
+  PENDING
+  COMPLETED
+  FAILED
 }
 
 enum FileCategory {
@@ -389,6 +403,9 @@ model User {
   folders                        Folder[]
   files                          StoredFile[]
   deviceBackupUploads            DeviceBackupUploadSession[]
+  personalBackupSettings         PersonalBackupSettings?
+  personalBackups                PersonalBackupSession[]
+  personalBackupRestoreReservations PersonalBackupRestoreReservation[]
   fileRequests                   FileRequest[]
   ownedWorkspaces                Workspace[]                    @relation("WorkspaceOwner")
   memberships                    WorkspaceMember[]
@@ -552,6 +569,7 @@ model PersonalTask {
   @@unique([userId, id])
   @@index([userId, status, dueAt])
   @@index([userId, updatedAt])
+  @@index([userId, dueAt, updatedAt(sort: Desc), id])
   @@index([creatorId, createdAt])
 }
 
@@ -588,6 +606,7 @@ model PersonalMeeting {
   @@unique([userId, id])
   @@index([userId, startedAt])
   @@index([userId, updatedAt])
+  @@index([userId, startedAt(sort: Desc), updatedAt(sort: Desc), id])
 }
 
 model PlatformAdminProfile {
@@ -909,6 +928,7 @@ model StoredFile {
   @@index([userId, workspaceId, isFavorite, deletedAt, createdAt])
   @@index([userId, workspaceId, deletedAt, createdAt])
   @@index([workspaceId, folderId, status, createdAt])
+  @@index([workspaceId, status, deletedAt, createdAt(sort: Desc)])
   @@index([userId, workspaceId, contentHash, status])
   @@index([eventId, status, createdAt])
   @@index([fileRequestId])
@@ -927,6 +947,79 @@ model StoredFileVersion {
   storedFile      StoredFile @relation(fields: [storedFileId], references: [id], onDelete: Cascade)
 
   @@index([storedFileId, createdAt])
+}
+
+model PersonalBackupSettings {
+  userId                 String    @id @db.Uuid
+  mode                   String    @default("manual") @db.VarChar(16)
+  frequency              String    @default("weekly") @db.VarChar(16)
+  retentionDays          Int       @default(30)
+  includeFileTypes       String[]  @default([])
+  includeFolderIds       String[]  @default([])
+  includeFileIds         String[]  @default([])
+  notificationsEnabled  Boolean   @default(true)
+  nextBackupAt           DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PersonalBackupSession {
+  id              String                    @id @default(uuid()) @db.Uuid
+  userId          String                    @db.Uuid
+  idempotencyKey  String?                   @db.VarChar(128)
+  requestHash     String?                   @db.Char(64)
+  status          PersonalBackupStatus      @default(QUEUED)
+  createdAt       DateTime                  @default(now())
+  completedAt     DateTime?
+  fileCount       Int                       @default(0)
+  sizeBytes       BigInt                    @default(0)
+  reservedBytes   BigInt                    @default(0)
+  error           String?                   @db.Text
+  scheduledFor    DateTime?
+  leaseToken      String?                   @db.VarChar(36)
+  leaseUntil      DateTime?
+  user            User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  files           PersonalBackupItem[]
+
+  @@unique([userId, scheduledFor])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status, leaseUntil, createdAt])
+}
+
+model PersonalBackupItem {
+  id                String                   @id @default(uuid()) @db.Uuid
+  backupId          String                   @db.Uuid
+  sourceFileId      String                   @db.Uuid
+  sourceObjectKey   String                   @db.VarChar(512)
+  sourceUpdatedAt   DateTime
+  name              String                   @db.VarChar(255)
+  mimeType          String                   @db.VarChar(255)
+  sizeBytes         BigInt
+  sourceContentHash String?                  @db.Char(64)
+  contentHash       String?                  @db.Char(64)
+  objectKey         String?                  @unique @db.VarChar(512)
+  status            PersonalBackupItemStatus @default(PENDING)
+  error             String?                  @db.Text
+  createdAt         DateTime                 @default(now())
+  backup            PersonalBackupSession    @relation(fields: [backupId], references: [id], onDelete: Cascade)
+
+  @@unique([backupId, sourceFileId])
+  @@index([backupId, status])
+}
+
+model PersonalBackupRestoreReservation {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  folderKey String   @db.VarChar(36)
+  name      String   @db.VarChar(255)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, folderKey, name])
+  @@index([userId, expiresAt])
 }
 
 model OnlyOfficeEditorSession {
@@ -1211,6 +1304,7 @@ model WorkspaceMeeting {
   @@unique([workspaceId, id])
   @@index([workspaceId, startedAt])
   @@index([workspaceId, updatedAt])
+  @@index([workspaceId, startedAt(sort: Desc), updatedAt(sort: Desc), id])
 }
 
 model MeetingActionItem {

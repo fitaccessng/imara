@@ -22,7 +22,7 @@ async function bootstrap() {
     origin: origins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'sentry-trace', 'baggage'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'sentry-trace', 'baggage'],
     exposedHeaders: ['X-Request-Id'],
   });
   app.use((req: Request, res: Response, next: NextFunction) => {

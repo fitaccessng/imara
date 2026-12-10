@@ -4,6 +4,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } fr
 import { useAuth } from "./auth/AuthProvider";
 import { LandingPage } from "./pages/LandingPage";
 import { AppShell } from "./components/AppShell";
+import { ActionFeedbackHost } from "./components/ActionFeedbackHost";
 
 const SentryRoutes = Sentry.wrapReactRouterRouting(Routes);
 
@@ -21,6 +22,7 @@ const ScannerHomePage = lazy(() => import("./pages/scanner/ScannerHomePage").the
 const SearchResultsPage = lazy(() => import("./pages/dashboard/SearchResultsPage").then((pages) => ({ default: pages.default })));
 const StarredFilesPage = lazy(() => import("./pages/dashboard/StarredFilesPage").then((pages) => ({ default: pages.default })));
 const TrashPage = lazy(() => import("./pages/dashboard/TrashPage").then((pages) => ({ default: pages.default })));
+const BackupRecoveryPage = lazy(() => import("./backup/BackupRecoveryPage").then((pages) => ({ default: pages.BackupRecoveryPage })));
 const NotificationsPage = lazy(() => import("./pages/dashboard/NotificationsPage").then((pages) => ({ default: pages.default })));
 const CheckoutPage = lazy(() => import("./pages/billing/CheckoutPage").then((pages) => ({ default: pages.default })));
 const PaymentStatusPage = lazy(() => import("./pages/billing/PaymentStatusPage").then((pages) => ({ default: pages.default })));
@@ -127,6 +129,8 @@ function ProtectedRoutes() {
         <Route path="/smart-files" element={<SmartFilesPage />} />
         <Route path="/favorites" element={<StarredFilesPage />} />
         <Route path="/starred" element={<StarredFilesPage />} />
+        <Route path="/backup" element={<BackupRecoveryPage />} />
+        <Route path="/backups" element={<Navigate to="/backup" replace />} />
         <Route path="/trash" element={<TrashPage />} />
         <Route path="/scanner" element={<ScannerHomePage />} />
         <Route path="/events" element={<EventsPage />} />
@@ -239,6 +243,7 @@ export function App() {
           </section>
         </div>
       )}
+      <ActionFeedbackHost />
     </>
   );
 }

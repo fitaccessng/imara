@@ -20,6 +20,7 @@ import { PayloadTooLargeException } from '@nestjs/common';
 import { FileCategory, StoredFileStatus, StoredFileUploadSource } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { assertSameFileExtension, parseUploadDirectoryPath, StorageService } from './storage.service';
@@ -157,7 +158,10 @@ describe('StorageService quota-safe uploads', () => {
   });
   const prisma = {
     subscription: { findUnique: subscriptionFindUnique },
-    storedFileVersion: { findMany: jest.fn().mockResolvedValue([]) },
+    storedFileVersion: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn(),
+    },
     folder: {
       findMany: folderFindMany,
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -497,6 +501,34 @@ describe('StorageService quota-safe uploads', () => {
       data: expect.objectContaining({ objectKey: fileRow.objectKey, sizeBytes: fileRow.sizeBytes }),
     });
     expect(transactionClient.subscription.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('serves owned file-version content with unsafe types forced out of inline preview', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.html',
+      status: StoredFileStatus.READY,
+      encrypted: false,
+    } as never);
+    jest.mocked(prisma.storedFileVersion.findFirst).mockResolvedValue({
+      objectKey: 'owner-id/version-key',
+      mimeType: 'text/html',
+      sizeBytes: 15n,
+    } as never);
+    jest.mocked(objects.get).mockResolvedValue({ body: Readable.from(['<html></html>']) } as never);
+
+    const result = await service.getFileVersionContent('owner-id', 'file-id', 'version-id');
+
+    expect(result).toMatchObject({
+      name: 'report.html',
+      mimeType: 'text/html',
+      sizeBytes: '15',
+      inline: false,
+    });
+    expect(prisma.storedFileVersion.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'version-id', storedFileId: 'file-id' },
+    }));
+    expect(objects.get).toHaveBeenCalledWith('owner-id/version-key');
   });
 
   it('allows one initial document save without granting later edit access', async () => {

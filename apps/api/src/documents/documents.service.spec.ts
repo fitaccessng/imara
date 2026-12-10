@@ -35,6 +35,7 @@ describe('DocumentsService', () => {
         create: jest.fn(),
         findMany: jest.fn(),
         count: jest.fn(),
+        groupBy: jest.fn(),
       },
     };
     prisma.$transaction = jest.fn((callback: (tx: typeof prisma) => unknown) => callback(prisma));
@@ -292,6 +293,39 @@ describe('DocumentsService', () => {
     expect(prisma.personalDocumentResponse.count).toHaveBeenCalledWith({
       where: { documentId: 'agreement-id', signedAt: { not: null } },
     });
+  });
+
+  it('batches signed agreement counts when listing documents', async () => {
+    prisma.personalDocument.findMany.mockResolvedValue([
+      {
+        id: 'agreement-a', type: PersonalDocumentType.AGREEMENT, title: 'A', tokenHash: null,
+        revokedAt: null, shareTokens: [], _count: { responses: 3 },
+      },
+      {
+        id: 'form-a', type: PersonalDocumentType.FORM, title: 'F', tokenHash: null,
+        revokedAt: null, shareTokens: [], _count: { responses: 4 },
+      },
+      {
+        id: 'agreement-b', type: PersonalDocumentType.AGREEMENT, title: 'B', tokenHash: null,
+        revokedAt: null, shareTokens: [], _count: { responses: 2 },
+      },
+    ]);
+    prisma.personalDocumentResponse.groupBy.mockResolvedValue([
+      { documentId: 'agreement-a', _count: { _all: 2 } },
+      { documentId: 'agreement-b', _count: { _all: 1 } },
+    ]);
+
+    await expect(service.list('owner-id')).resolves.toMatchObject([
+      { id: 'agreement-a', responseCount: 2 },
+      { id: 'form-a', responseCount: 4 },
+      { id: 'agreement-b', responseCount: 1 },
+    ]);
+    expect(prisma.personalDocumentResponse.groupBy).toHaveBeenCalledWith({
+      by: ['documentId'],
+      where: { documentId: { in: ['agreement-a', 'agreement-b'] }, signedAt: { not: null } },
+      _count: { _all: true },
+    });
+    expect(prisma.personalDocumentResponse.count).not.toHaveBeenCalled();
   });
 
   it('returns agreement signer records without network metadata and rejects invoice responses', async () => {

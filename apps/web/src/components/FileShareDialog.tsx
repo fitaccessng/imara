@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Copy, Link2, LoaderCircle, Share2, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../lib/api";
+import { notifyAction } from "../lib/action-feedback";
 import type { ViewableFile } from "./FileViewerModal";
 
 interface ShareLinkRecord {
@@ -40,9 +41,14 @@ export function FileShareDialog({
       setCreatedLink(created);
       setError("");
       setNotice("");
+      notifyAction("Public share link created.");
       await queryClient.invalidateQueries({ queryKey: ["public-file-shares", sharesUrl] });
     },
-    onError: (reason) => setError(reason instanceof Error ? reason.message : "The share link could not be created."),
+    onError: (reason) => {
+      const message = reason instanceof Error ? reason.message : "The share link could not be created.";
+      setError(message);
+      notifyAction(message, "error");
+    },
   });
   const revokeLink = useMutation({
     mutationFn: (id: string) => apiRequest<void>(`${sharesUrl}/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -50,9 +56,14 @@ export function FileShareDialog({
       setRevokeId(null);
       setNotice("The public link has been revoked.");
       setError("");
+      notifyAction("Public share link revoked.");
       await queryClient.invalidateQueries({ queryKey: ["public-file-shares", sharesUrl] });
     },
-    onError: (reason) => setError(reason instanceof Error ? reason.message : "The share link could not be revoked."),
+    onError: (reason) => {
+      const message = reason instanceof Error ? reason.message : "The share link could not be revoked.";
+      setError(message);
+      notifyAction(message, "error");
+    },
   });
 
   const shareUrl = createdLink
@@ -65,8 +76,11 @@ export function FileShareDialog({
       await navigator.clipboard.writeText(shareUrl);
       setNotice("Share link copied. Anyone with it can view and download this file.");
       setError("");
+      notifyAction("Share link copied.");
     } catch {
-      setError("Could not copy automatically. Select and copy the link from the field.");
+      const message = "Could not copy automatically. Select and copy the link from the field.";
+      setError(message);
+      notifyAction(message, "error");
     }
   }
 

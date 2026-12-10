@@ -28,8 +28,31 @@ export class WorkspaceSubscriptionService {
       where: { userId: workspace.ownerUserId },
       select: { plan: true, currentPeriodEnd: true },
     });
-    const now = new Date();
+    return this.lifecycle(subscription, new Date());
+  }
 
+  async getLifecyclesForOwners(
+    ownerUserIds: string[],
+  ): Promise<Map<string, WorkspaceSubscriptionLifecycle>> {
+    const uniqueOwnerIds = [...new Set(ownerUserIds)];
+    if (!uniqueOwnerIds.length) return new Map();
+
+    const subscriptions = await this.prisma.subscription.findMany({
+      where: { userId: { in: uniqueOwnerIds } },
+      select: { userId: true, plan: true, currentPeriodEnd: true },
+    });
+    const byOwner = new Map(subscriptions.map((subscription) => [subscription.userId, subscription]));
+    const now = new Date();
+    return new Map(uniqueOwnerIds.map((ownerUserId) => [
+      ownerUserId,
+      this.lifecycle(byOwner.get(ownerUserId) ?? null, now),
+    ]));
+  }
+
+  private lifecycle(
+    subscription: { plan: Plan; currentPeriodEnd: Date | null } | null,
+    now: Date,
+  ): WorkspaceSubscriptionLifecycle {
     if (!subscription || subscription.plan === Plan.FREE || !subscription.currentPeriodEnd) {
       return {
         state: 'FREE',

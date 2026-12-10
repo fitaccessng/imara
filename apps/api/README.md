@@ -424,6 +424,57 @@ upload/delete records older than one hour are recovered lazily on the user's nex
 Until recovery succeeds, reserved bytes remain unavailable rather than risking a quota
 overrun. This is not a substitute for provider-side lifecycle rules or monitoring.
 
+## Personal file backups
+
+Personal backups are independent copies in the configured object store; they are not
+continuous synchronization. Users can run a manual backup or schedule daily, weekly,
+or monthly jobs. Backup settings accept `includeFileIds` (up to 100 UUIDs),
+`includeFolderIds` (up to 100 selected folder roots), and `includeFileTypes`. Selecting a
+folder includes files in that folder and all of its descendants; descendant resolution
+uses a recursive database query rather than expanding an unbounded folder-ID list in
+application memory. A single backup still has a 100-file/2-GiB limit. Selected file IDs must identify ready,
+non-encrypted personal files owned by the caller when settings are saved. A scheduled
+backup and a manual `POST /api/v1/files/backups` with no `fileIds` use the saved
+selection. A non-empty one-off `fileIds` request overrides only the saved file-ID
+selection for that run; saved folder and file-type filters still apply. An empty saved
+`includeFileIds` list means there is no file-ID restriction. If a saved file is later
+deleted or becomes ineligible, it is skipped; selection never widens to other files.
+The selector returns `{files, folders, pagination}`. Both arrays are limited by the
+same `limit` (default 50, maximum 100); `fileCursor` and `folderCursor` advance each
+array independently. File results are restricted to the caller's ready, non-deleted,
+unencrypted personal files; folders are restricted to the caller's personal folders.
+The response carries `nextFileCursor` / `nextFolderCursor` and corresponding
+`hasMoreFiles` / `hasMoreFolders` flags. The selector performs a fixed pair of
+database queries per page, not a query per folder.
+
+| Method | Route | Request / response |
+|---|---|---|
+| GET | `/api/v1/files/backups/dashboard` | Summary, settings, and up to five recent backup sessions |
+| GET, PATCH | `/api/v1/files/backups/settings` | Read or update `mode`, `frequency`, `retentionDays`, `includeFileIds`, `includeFolderIds`, `includeFileTypes`, and `notificationsEnabled` |
+| GET | `/api/v1/files/backups/selection?limit=50&fileCursor=:uuid&folderCursor=:uuid` | One bounded page of selectable files and user folders, with independent cursors and `hasMoreFiles` / `hasMoreFolders` |
+| POST | `/api/v1/files/backups` | Optional `{fileIds}` for a one-off run; accepts `Idempotency-Key` |
+| GET | `/api/v1/files/backups` | Up to 50 newest sessions |
+| GET | `/api/v1/files/backups/:backupId` | Session and completed backup-item metadata |
+| POST | `/api/v1/files/backups/:backupId/restore` | `{fileIds, destinationFolderId?}`; returns `status`, `files`, `restoredFiles` (`backupItemId` → created file), `failedFileIds`, `failures` (stable codes), and `cleanupWarnings` |
+| GET | `/api/v1/files/backups/:backupId/files/:itemId/download` | Binary backup item |
+| GET | `/api/v1/files/backups/:backupId/files/:itemId/preview` | Binary response; only approved media types are served inline |
+
+Restore avoids overwrites by choosing a non-conflicting name. A restore batch can
+partially succeed; the response identifies completed and failed backup items. Restore
+requests do not yet have a durable idempotency ledger: if the API process stops after
+some files were restored but before returning a response, retrying may create another
+copy of those files. Clients should not automatically retry an ambiguous restore.
+Restore status is `completed`, `partial`, `failed`, or `completed_with_warnings`;
+temporary restore-file cleanup warnings are reported separately.
+When backup notifications are enabled, each non-empty restore outcome also creates a
+deduplicated in-app notification with wording that distinguishes completed, partial,
+and failed restores.
+
+The object-storage adapter does not request or inspect provider-side server-side
+encryption metadata, and the local and HivePod adapters do not expose a verifiable
+at-rest encryption status. The API therefore makes no at-rest encryption claim for
+personal backups. Encrypted-vault files are excluded from this server-side backup path.
+
 ## Mobile device backups
 
 The authenticated device-backup API accepts a file manifest, reserves the account's

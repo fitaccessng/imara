@@ -368,12 +368,19 @@ export class DocumentsService {
         shareTokens: { select: { id: true }, take: 1 },
       },
     });
-    const agreementCounts = await Promise.all(documents
+    const agreementIds = documents
       .filter((document) => document.type === PersonalDocumentType.AGREEMENT)
-      .map(async (document) => [document.id, await this.prisma.personalDocumentResponse.count({
-        where: { documentId: document.id, signedAt: { not: null } },
-      })] as const));
-    const signedCountByDocument = new Map(agreementCounts);
+      .map((document) => document.id);
+    const signedCounts = agreementIds.length
+      ? await this.prisma.personalDocumentResponse.groupBy({
+        by: ['documentId'],
+        where: { documentId: { in: agreementIds }, signedAt: { not: null } },
+        _count: { _all: true },
+      })
+      : [];
+    const signedCountByDocument = new Map(
+      signedCounts.map(({ documentId, _count }) => [documentId, _count._all]),
+    );
     return documents.map(({ tokenHash, shareTokens, ...document }) => ({
       id: document.id,
       type: document.type,

@@ -208,17 +208,23 @@ export class WorkspacesService {
       createdAt: workspace.createdAt,
       role: workspace.ownerUserId === userId ? WorkspaceRole.OWNER : role,
       joinedAt,
+      ownerUserId: workspace.ownerUserId,
     }]));
     for (const workspace of ownedWorkspaces) {
       if (!workspaces.has(workspace.id)) {
-        workspaces.set(workspace.id, { ...workspace, role: WorkspaceRole.OWNER, joinedAt: workspace.createdAt });
+        workspaces.set(workspace.id, {
+          ...workspace, role: WorkspaceRole.OWNER, joinedAt: workspace.createdAt, ownerUserId: userId,
+        });
       }
     }
     const listed = [...workspaces.values()].sort((left, right) => left.joinedAt.getTime() - right.joinedAt.getTime());
-    return Promise.all(listed.map(async (workspace) => ({
+    const lifecycles = await this.workspaceSubscriptions.getLifecyclesForOwners(
+      listed.map(({ ownerUserId }) => ownerUserId),
+    );
+    return listed.map(({ ownerUserId, ...workspace }) => ({
       ...workspace,
-      subscription: await this.workspaceSubscriptions.getLifecycle(workspace.id),
-    })));
+      subscription: lifecycles.get(ownerUserId)!,
+    }));
   }
 
   async getWorkspace(workspaceId: string, userId: string) {
@@ -758,6 +764,139 @@ export class WorkspacesService {
     }));
     if (!evaluateFolderPermission(member.role, permission, path, rules)) throw new NotFoundException('Folder not found');
     return { member, path };
+  }
+
+  async authorizeFolders(
+    workspaceId: string,
+    userId: string,
+    folderIds: Array<string | null>,
+    permission: string,
+  ): Promise<void> {
+    const member = await this.membership(workspaceId, userId);
+    const administrator = isWorkspaceAdministrator(member.role);
+    if (administrator) return;
+    if (folderIds.includes(null)) throw new NotFoundException('Folder not found');
+
+    const targetIds = [...new Set(folderIds.filter((id): id is string => id !== null))];
+    if (!targetIds.length) return;
+
+    // Load all requested folder paths in depth-sized batches. This avoids
+    // fetching each attachment's identical folder ancestry separately.
+    const folders = new Map<string, { id: string; parentFolderId: string | null }>();
+    let pending = targetIds;
+    for (let depth = 0; pending.length > 0; depth += 1) {
+      if (depth >= 256) throw new NotFoundException('Folder not found');
+      const rows = await this.prisma.folder.findMany({
+        where: { workspaceId, id: { in: pending } },
+        select: { id: true, parentFolderId: true },
+      });
+      if (rows.length !== pending.length) throw new NotFoundException('Folder not found');
+      for (const folder of rows) folders.set(folder.id, folder);
+      pending = [...new Set(rows
+        .map(({ parentFolderId }) => parentFolderId)
+        .filter((id): id is string => id !== null && !folders.has(id)))];
+    }
+
+    const paths = new Map<string, Array<{ id: string }>>();
+    for (const targetId of targetIds) {
+      const path: Array<{ id: string }> = [];
+      const seen = new Set<string>();
+      let cursor: string | null = targetId;
+      while (cursor) {
+        if (seen.has(cursor) || path.length >= 256) throw new NotFoundException('Folder not found');
+        seen.add(cursor);
+        const folder = folders.get(cursor);
+        if (!folder) throw new NotFoundException('Folder not found');
+        path.unshift({ id: folder.id });
+        cursor = folder.parentFolderId;
+      }
+      paths.set(targetId, path);
+    }
+
+    if (administrator) return;
+    const permissions = await this.prisma.folderPermission.findMany({
+      where: { workspaceId, memberId: member.id, folderId: { in: [...folders.keys()] } },
+      select: { folderId: true, effect: true, permissionKeys: true, inherit: true },
+    });
+    const rules: PermissionRule[] = permissions.map((rule) => ({
+      folderId: rule.folderId,
+      effect: rule.effect,
+      permissionKeys: rule.permissionKeys,
+      inherit: rule.inherit,
+    }));
+    for (const targetId of targetIds) {
+      if (!evaluateFolderPermission(member.role, permission, paths.get(targetId) ?? [], rules)) {
+        throw new NotFoundException('Folder not found');
+      }
+    }
+  }
+
+  async folderAccessSnapshot(
+    workspaceId: string,
+    userId: string,
+    permissionKeys: string[],
+    includeFolders = false,
+    currentFolderId?: string,
+  ) {
+    const member = await this.membership(workspaceId, userId);
+    const accessibleFolderIds = new Map(permissionKeys.map((key) => [key, new Set<string>()]));
+    const administrator = isWorkspaceAdministrator(member.role);
+    if (administrator && !includeFolders) {
+      return { member, folders: [], accessibleFolderIds };
+    }
+
+    const folders = await this.prisma.folder.findMany({
+      where: {
+        workspaceId,
+        ...(administrator && includeFolders
+          ? {
+              OR: currentFolderId
+                ? [{ id: currentFolderId }, { parentFolderId: currentFolderId }]
+                : [{ parentFolderId: null }],
+            }
+          : {}),
+      },
+      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, name: true, parentFolderId: true, createdAt: true },
+    });
+    const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
+    const rules = administrator ? [] : await this.prisma.folderPermission.findMany({
+      where: { workspaceId, memberId: member.id },
+      select: { folderId: true, effect: true, permissionKeys: true, inherit: true },
+    });
+    const permissionRules: PermissionRule[] = rules.map((rule) => ({
+      folderId: rule.folderId,
+      effect: rule.effect,
+      permissionKeys: rule.permissionKeys,
+      inherit: rule.inherit,
+    }));
+
+    for (const folder of folders) {
+      const path: Array<{ id: string }> = [];
+      const seen = new Set<string>();
+      let cursor: typeof folder | undefined = folder;
+      let validPath = true;
+      while (cursor && !seen.has(cursor.id) && path.length < 256) {
+        seen.add(cursor.id);
+        path.unshift({ id: cursor.id });
+        if (!cursor.parentFolderId) {
+          cursor = undefined;
+        } else {
+          cursor = foldersById.get(cursor.parentFolderId);
+          if (!cursor) validPath = false;
+        }
+      }
+      // Match authorizeFolder's fail-closed handling of cycles, missing parents,
+      // and paths deeper than its 256-folder limit.
+      if (cursor || !validPath || !path.length) continue;
+
+      for (const key of permissionKeys) {
+        if (administrator || evaluateFolderPermission(member.role, key, path, permissionRules)) {
+          accessibleFolderIds.get(key)?.add(folder.id);
+        }
+      }
+    }
+    return { member, folders, accessibleFolderIds };
   }
 
   async accessibleFolders(workspaceId: string, userId: string) {

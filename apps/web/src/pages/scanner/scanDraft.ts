@@ -2,6 +2,7 @@ export interface ScanPage {
   id: string;
   name: string;
   blob: Blob;
+  originalBlob?: Blob;
 }
 
 export interface ScanDraft {

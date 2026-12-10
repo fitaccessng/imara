@@ -11,6 +11,7 @@ import { BatchUploadControls } from "../components/BatchUploadControls";
 import { CreateDocumentButton } from "../components/CreateDocumentButton";
 import { FileShareDialog } from "../components/FileShareDialog";
 import { useFileActionMenus } from "../components/useFileActionMenus";
+import { notifyAction } from "../lib/action-feedback";
 
 function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
@@ -94,9 +95,14 @@ export function FilesPage() {
       setNewFolderName("");
       setActionError("");
       setCreateFolderOpen(false);
+      notifyAction("Folder created.");
       await refreshLibrary();
     },
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to create the folder."),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to create the folder.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const uploadFile = useMutation({
     mutationFn: (file: File) => {
@@ -107,14 +113,26 @@ export function FilesPage() {
     },
     onSuccess: async () => {
       setActionError("");
+      notifyAction("File uploaded.");
       await refreshLibrary();
     },
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to upload this file."),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to upload this file.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const deleteFile = useMutation({
     mutationFn: (id: string) => apiRequest<void>(`/files/${id}`, { method: "DELETE" }),
-    onSuccess: refreshLibrary,
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to delete this file."),
+    onSuccess: async () => {
+      notifyAction("File moved to Recycle Bin.");
+      await refreshLibrary();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to delete this file.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const setFavorite = useMutation({
     mutationFn: ({ id, isFavorite }: { id: string; isFavorite: boolean }) =>
@@ -122,8 +140,15 @@ export function FilesPage() {
         method: "PATCH",
         body: JSON.stringify({ isFavorite }),
       }),
-    onSuccess: refreshLibrary,
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to update this favourite."),
+    onSuccess: async (result) => {
+      notifyAction(result.isFavorite ? "File added to Favourites." : "File removed from Favourites.");
+      await refreshLibrary();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to update this favourite.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const setFolderFavorite = useMutation({
     mutationFn: ({ id, isFavorite }: { id: string; isFavorite: boolean }) =>
@@ -131,13 +156,27 @@ export function FilesPage() {
         method: "PATCH",
         body: JSON.stringify({ isFavorite }),
       }),
-    onSuccess: refreshLibrary,
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to update this folder favourite."),
+    onSuccess: async (result) => {
+      notifyAction(result.isFavorite ? "Folder added to Favourites." : "Folder removed from Favourites.");
+      await refreshLibrary();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to update this folder favourite.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const deleteFolder = useMutation({
     mutationFn: (id: string) => apiRequest<void>(`/folders/${id}`, { method: "DELETE" }),
-    onSuccess: refreshLibrary,
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to delete this folder."),
+    onSuccess: async () => {
+      notifyAction("Folder deleted.");
+      await refreshLibrary();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to delete this folder.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
   const moveFolder = useMutation({
     mutationFn: ({ folderId, parentFolderId }: { folderId: string; parentFolderId: string | null }) =>
@@ -149,9 +188,14 @@ export function FilesPage() {
       setMovingFolder(null);
       setDestinationFolderId("");
       setActionError("");
+      notifyAction("Folder moved.");
       await refreshLibrary();
     },
-    onError: (error) => setActionError(error instanceof Error ? error.message : "Unable to move this folder."),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Unable to move this folder.";
+      setActionError(message);
+      notifyAction(message, "error");
+    },
   });
 
   async function handleCreateFolder(event: FormEvent<HTMLFormElement>) {
@@ -178,11 +222,18 @@ export function FilesPage() {
       initialValue: folder.name,
       confirmLabel: "Save name",
       onConfirm: async (name) => {
-        await apiRequest(`/folders/${folder.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
-        setActionModal(null);
-        setActionError("");
-        await refreshLibrary();
-        if (folder.id === folderId) await queryClient.invalidateQueries({ queryKey: ["storage-folder", folderId] });
+        try {
+          await apiRequest(`/folders/${folder.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+          setActionModal(null);
+          setActionError("");
+          notifyAction("Folder renamed.");
+          await refreshLibrary();
+          if (folder.id === folderId) await queryClient.invalidateQueries({ queryKey: ["storage-folder", folderId] });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Unable to rename this folder.";
+          notifyAction(message, "error");
+          throw error;
+        }
       },
     });
   }
@@ -216,7 +267,9 @@ export function FilesPage() {
         },
       });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Unable to check this folder's contents.");
+      const message = error instanceof Error ? error.message : "Unable to check this folder's contents.";
+      setActionError(message);
+      notifyAction(message, "error");
     }
   }
 
@@ -224,8 +277,11 @@ export function FilesPage() {
     setDownloadError("");
     try {
       await downloadFile(`/files/${file.id}/download`, file.name);
+      notifyAction(`${file.name} downloaded.`);
     } catch (error) {
-      setDownloadError(error instanceof Error ? error.message : "Unable to download this file.");
+      const message = error instanceof Error ? error.message : "Unable to download this file.";
+      setDownloadError(message);
+      notifyAction(message, "error");
     }
   }
 

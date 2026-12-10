@@ -153,6 +153,28 @@ export class StorageController {
     return this.storage.restoreVersion(req.auth.userId, id, versionId);
   }
 
+  @Get('files/:id/versions/:versionId/download')
+  async downloadFileVersion(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('versionId', new ParseUUIDPipe({ version: '4' })) versionId: string,
+    @Res() response: Response,
+  ) {
+    const file = await this.storage.getFileVersionContent(req.auth.userId, id, versionId);
+    this.streamVersion(response, file, false);
+  }
+
+  @Get('files/:id/versions/:versionId/preview')
+  async previewFileVersion(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('versionId', new ParseUUIDPipe({ version: '4' })) versionId: string,
+    @Res() response: Response,
+  ) {
+    const file = await this.storage.getFileVersionContent(req.auth.userId, id, versionId);
+    this.streamVersion(response, file, file.inline);
+  }
+
   @Delete('files/:id/permanent')
   @HttpCode(HttpStatus.NO_CONTENT)
   permanentlyDeleteFile(
@@ -219,6 +241,30 @@ export class StorageController {
     response.setHeader('Content-Disposition', `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    file.body.pipe(response);
+  }
+
+  private streamVersion(
+    response: Response,
+    file: { body: NodeJS.ReadableStream; name: string; mimeType: string; sizeBytes: string; inline: boolean },
+    inline: boolean,
+  ) {
+    const safeName = file.name.replace(/[\u0000-\u001f\u007f"\\]/g, '_').slice(0, 255) || 'download';
+    const fallback = safeName.replace(/[^\x20-\x7e]/g, '_');
+    const mimeType = inline ? file.mimeType : 'application/octet-stream';
+    response.setHeader('Content-Type', mimeType);
+    response.setHeader('Content-Length', file.sizeBytes);
+    response.setHeader(
+      'Content-Disposition',
+      `${inline ? 'inline' : 'attachment'}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+    );
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (inline) response.setHeader('Content-Security-Policy', 'sandbox');
+    file.body.on('error', () => {
+      if (!response.headersSent) response.status(HttpStatus.SERVICE_UNAVAILABLE);
+      response.destroy();
+    });
     file.body.pipe(response);
   }
 

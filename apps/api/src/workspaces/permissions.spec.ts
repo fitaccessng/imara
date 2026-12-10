@@ -88,6 +88,9 @@ describe('workspace folder authorization', () => {
   const workspaceFindMany = jest.fn();
   const folderFindFirst = jest.fn();
   const permissionsFindMany = jest.fn();
+  const getLifecyclesForOwners = jest.fn(async (ownerUserIds: string[]) => new Map(
+    ownerUserIds.map((ownerUserId) => [ownerUserId, { state: 'ACTIVE' as const, restricted: false }]),
+  ));
   const service = new WorkspacesService({
     workspaceMember: {
       findFirst: membershipFindFirst, findMany: membershipFindMany, upsert: membershipUpsert,
@@ -95,11 +98,18 @@ describe('workspace folder authorization', () => {
     workspace: { findFirst: workspaceFindFirst, findMany: workspaceFindMany },
     folder: { findFirst: folderFindFirst },
     folderPermission: { findMany: permissionsFindMany },
-  } as unknown as PrismaService, {} as never, {} as never, { requireWriteAccess: jest.fn().mockResolvedValue(undefined), getLifecycle: jest.fn().mockResolvedValue({ state: 'ACTIVE', restricted: false }) } as never);
+  } as unknown as PrismaService, {} as never, {} as never, {
+    requireWriteAccess: jest.fn().mockResolvedValue(undefined),
+    getLifecycle: jest.fn().mockResolvedValue({ state: 'ACTIVE', restricted: false }),
+    getLifecyclesForOwners,
+  } as never);
 
   beforeEach(() => {
     jest.clearAllMocks();
     workspaceFindMany.mockResolvedValue([]);
+    getLifecyclesForOwners.mockImplementation(async (ownerUserIds: string[]) => new Map(
+      ownerUserIds.map((ownerUserId) => [ownerUserId, { state: 'ACTIVE' as const, restricted: false }]),
+    ));
   });
 
   it('denies suspended members before resolving any folder permissions', async () => {
@@ -202,8 +212,9 @@ describe('workspace folder authorization', () => {
     }]);
 
     await expect(service.listWorkspaces('owner-a')).resolves.toMatchObject([
-      { id: 'workspace-a', role: WorkspaceRole.OWNER },
+      { id: 'workspace-a', role: WorkspaceRole.OWNER, subscription: { state: 'ACTIVE' } },
     ]);
+    expect(getLifecyclesForOwners).toHaveBeenCalledWith(['owner-a']);
   });
 
   it('lists owned workspaces even when their membership row is missing', async () => {
@@ -213,8 +224,9 @@ describe('workspace folder authorization', () => {
     }]);
 
     await expect(service.listWorkspaces('owner-a')).resolves.toMatchObject([
-      { id: 'workspace-a', role: WorkspaceRole.OWNER },
+      { id: 'workspace-a', role: WorkspaceRole.OWNER, subscription: { state: 'ACTIVE' } },
     ]);
+    expect(getLifecyclesForOwners).toHaveBeenCalledWith(['owner-a']);
   });
 
   it('prevents removing the creator even when their stored role is not owner', async () => {

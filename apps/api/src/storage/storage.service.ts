@@ -1108,9 +1108,10 @@ export class StorageService {
   async listVersions(userId: string, fileId: string) {
     const file = await this.prisma.storedFile.findFirst({
       where: { id: fileId, userId, workspaceId: null, eventId: null, status: StoredFileStatus.READY, deletedAt: null },
-      select: { id: true },
+      select: { id: true, encrypted: true },
     });
     if (!file) throw new NotFoundException('File not found');
+    if (file.encrypted) throw new ForbiddenException('Encrypted files do not expose server-side file history.');
     return this.prisma.storedFileVersion.findMany({
       where: { storedFileId: fileId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -1119,6 +1120,39 @@ export class StorageService {
       ...version,
       sizeBytes: sizeBytes.toString(),
     })));
+  }
+
+  async getFileVersionContent(userId: string, fileId: string, versionId: string) {
+    const file = await this.prisma.storedFile.findFirst({
+      where: {
+        id: fileId,
+        userId,
+        workspaceId: null,
+        eventId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      select: { id: true, originalName: true, encrypted: true },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    if (file.encrypted) throw new ForbiddenException('Encrypted files do not expose server-side file history.');
+    const version = await this.prisma.storedFileVersion.findFirst({
+      where: { id: versionId, storedFileId: fileId },
+      select: { objectKey: true, mimeType: true, sizeBytes: true },
+    });
+    if (!version) throw new NotFoundException('File version not found');
+    const stored = await this.objects.get(version.objectKey);
+    return {
+      ...stored,
+      name: file.originalName,
+      mimeType: version.mimeType,
+      sizeBytes: version.sizeBytes.toString(),
+      inline: this.isSafePreviewType(version.mimeType),
+    };
+  }
+
+  private isSafePreviewType(mimeType: string): boolean {
+    return /^(?:image\/(?:jpeg|png|gif|webp|avif)|application\/pdf|text\/plain|audio\/(?:mpeg|ogg|wav|webm)|video\/(?:mp4|ogg|webm))$/i.test(mimeType);
   }
 
   async getOnlyOfficeDocument(userId: string, fileId: string) {

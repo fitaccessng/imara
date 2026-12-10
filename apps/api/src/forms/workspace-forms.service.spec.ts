@@ -22,7 +22,7 @@ describe('WorkspaceFormsService', () => {
   const formUpdate = jest.fn();
   const responseCreate = jest.fn();
   const formUploadCreate = jest.fn();
-  const formUploadFindFirst = jest.fn();
+  const formUploadFindMany = jest.fn();
   const formUploadUpdateMany = jest.fn();
   const shareTokenCreate = jest.fn();
   const shareTokenUpsert = jest.fn();
@@ -44,7 +44,7 @@ describe('WorkspaceFormsService', () => {
       updateMany: formUpdateMany, update: formUpdate,
     },
     workspaceFormResponse: { create: responseCreate, count: jest.fn(), findMany: jest.fn() },
-    workspaceFormUpload: { create: formUploadCreate, findFirst: formUploadFindFirst, updateMany: formUploadUpdateMany },
+    workspaceFormUpload: { create: formUploadCreate, findMany: formUploadFindMany, updateMany: formUploadUpdateMany },
     workspaceFormShareToken: { findMany: shareTokenFindMany },
     $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
   };
@@ -254,21 +254,74 @@ describe('WorkspaceFormsService', () => {
       id: 'form-id', workspaceId: 'workspace-id', title: 'Inquiry', description: null,
       schema: { questions: [{ id: 'attachment', prompt: 'Attach', type: 'FILE_UPLOAD', required: true }] },
     });
-    formUploadFindFirst.mockResolvedValue({ fileId });
+    formUploadFindMany.mockResolvedValue([{ questionId: 'attachment', fileId }]);
     responseCreate.mockResolvedValue({ id: 'response-id', submittedAt: new Date() });
     formUploadUpdateMany.mockResolvedValue({ count: 1 });
     await expect(service.submit('a'.repeat(43), {
       name: 'Respondent', email: 'r@example.com', answers: { attachment: fileId },
     })).resolves.toMatchObject({ id: 'response-id' });
-    expect(formUploadFindFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        workspaceId: 'workspace-id', formId: 'form-id', questionId: 'attachment',
-        fileId, responseId: null,
-      }),
-    }));
+    expect(formUploadFindMany).toHaveBeenCalledTimes(1);
+    expect(formUploadFindMany).toHaveBeenCalledWith({
+      where: {
+        workspaceId: 'workspace-id',
+        formId: 'form-id',
+        responseId: null,
+        OR: [{ questionId: 'attachment', fileId }],
+        file: { is: { status: 'READY', deletedAt: null } },
+      },
+      select: { questionId: true, fileId: true },
+    });
     expect(formUploadUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { workspaceId: 'workspace-id', formId: 'form-id', fileId: { in: [fileId] }, responseId: null },
       data: { responseId: 'response-id' },
     }));
+  });
+
+  it('validates multiple file answers with one scoped query', async () => {
+    const firstFileId = 'c8c0f84a-99ae-4a46-8d81-90a0fc1450af';
+    const secondFileId = 'd8c0f84a-99ae-4a46-8d81-90a0fc1450af';
+    formFindFirst.mockResolvedValue({
+      id: 'form-id', workspaceId: 'workspace-id', title: 'Inquiry', description: null,
+      schema: { questions: [
+        { id: 'first', prompt: 'First', type: 'FILE_UPLOAD', required: true },
+        { id: 'second', prompt: 'Second', type: 'FILE_UPLOAD', required: true },
+      ] },
+    });
+    formUploadFindMany.mockResolvedValue([
+      { questionId: 'first', fileId: firstFileId },
+      { questionId: 'second', fileId: secondFileId },
+    ]);
+    responseCreate.mockResolvedValue({ id: 'response-id', submittedAt: new Date() });
+    formUploadUpdateMany.mockResolvedValue({ count: 2 });
+
+    await expect(service.submit('a'.repeat(43), {
+      name: 'Respondent',
+      email: 'r@example.com',
+      answers: { first: firstFileId, second: secondFileId },
+    })).resolves.toMatchObject({ id: 'response-id' });
+    expect(formUploadFindMany).toHaveBeenCalledTimes(1);
+    expect(formUploadFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: [
+          { questionId: 'first', fileId: firstFileId },
+          { questionId: 'second', fileId: secondFileId },
+        ],
+      }),
+    }));
+  });
+
+  it('rejects a file answer unless every uploaded file matches its question', async () => {
+    const fileId = 'c8c0f84a-99ae-4a46-8d81-90a0fc1450af';
+    formFindFirst.mockResolvedValue({
+      id: 'form-id', workspaceId: 'workspace-id', title: 'Inquiry', description: null,
+      schema: { questions: [{ id: 'attachment', prompt: 'Attach', type: 'FILE_UPLOAD', required: true }] },
+    });
+    formUploadFindMany.mockResolvedValue([]);
+
+    await expect(service.submit('a'.repeat(43), {
+      name: 'Respondent', email: 'r@example.com', answers: { attachment: fileId },
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(formUploadFindMany).toHaveBeenCalledTimes(1);
+    expect(responseCreate).not.toHaveBeenCalled();
   });
 });

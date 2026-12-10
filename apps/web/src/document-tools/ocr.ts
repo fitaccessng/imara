@@ -8,6 +8,24 @@ export interface OcrImage {
   label: string;
 }
 
+export interface OcrWord {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+}
+
+export interface ScannedOcrPage {
+  label: string;
+  text: string;
+  width: number;
+  height: number;
+  words: OcrWord[];
+}
+
+export interface ScannedOcrResult {
+  text: string;
+  pages: ScannedOcrPage[];
+}
+
 const MAX_PDF_PAGES = 20;
 const MAX_RENDER_EDGE = 2200;
 const MAX_TEXT_CHARACTERS = 100_000;
@@ -51,6 +69,62 @@ export async function extractImageBatchText(
     }
     onProgress({ label: "Preparing searchable text…", percent: 98 });
     return ensureTextFits(pages.join("\n\n"));
+  } finally {
+    await worker.terminate();
+  }
+}
+
+export async function extractScannedImagesText(
+  images: OcrImage[],
+  onProgress: (progress: OcrProgress) => void,
+): Promise<ScannedOcrResult> {
+  if (!images.length) throw new Error("Add at least one page before starting text recognition.");
+
+  let currentImage = 0;
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker("eng", 1, {
+    logger: (message) => {
+      if (message.status !== "recognizing text") return;
+      const percent = Math.min(95, 5 + Math.round(((currentImage + message.progress) / images.length) * 90));
+      onProgress({ label: `Recognising page ${currentImage + 1} of ${images.length}…`, percent });
+    },
+  });
+  try {
+    const pages: ScannedOcrPage[] = [];
+    for (currentImage = 0; currentImage < images.length; currentImage += 1) {
+      const image = images[currentImage];
+      if (!image) continue;
+      onProgress({
+        label: `Recognising page ${currentImage + 1} of ${images.length}…`,
+        percent: Math.min(95, 5 + Math.round((currentImage / images.length) * 90)),
+      });
+      const [result, bitmap] = await Promise.all([
+        worker.recognize(image.file),
+        createImageBitmap(image.file),
+      ]);
+      try {
+        const text = result.data.text.trim();
+        pages.push({
+          label: image.label,
+          text,
+          width: bitmap.width,
+          height: bitmap.height,
+          words: result.data.words
+            .filter((word) => word.text.trim().length > 0)
+            .map(({ text: wordText, bbox }) => ({ text: wordText, bbox })),
+        });
+      } finally {
+        bitmap.close();
+      }
+    }
+    const text = ensureTextFits(
+      pages
+        .filter((page) => page.text)
+        .map((page) => `${page.label}\n${page.text}`)
+        .join("\n\n"),
+    );
+    onProgress({ label: "Searchable text is ready.", percent: 100 });
+    return { text, pages };
   } finally {
     await worker.terminate();
   }

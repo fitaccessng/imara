@@ -31,6 +31,7 @@ describe('workspace storage authorization', () => {
   const getObject = jest.fn();
   const authorizeWorkspace = jest.fn();
   const authorizeFolder = jest.fn();
+  const folderAccessSnapshot = jest.fn();
   const transaction = jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     folder: { create: folderCreate },
     workspaceMember: { findMany: memberFindMany },
@@ -55,7 +56,7 @@ describe('workspace storage authorization', () => {
       $transaction: transaction,
     } as unknown as PrismaService,
     { get: getObject } as unknown as ObjectStorageService,
-    { authorizeWorkspace, authorizeFolder } as unknown as WorkspacesService,
+    { authorizeWorkspace, authorizeFolder, folderAccessSnapshot } as unknown as WorkspacesService,
     {} as never,
     { requireWriteAccess: jest.fn().mockResolvedValue(undefined) } as never,
   );
@@ -64,10 +65,20 @@ describe('workspace storage authorization', () => {
     jest.clearAllMocks();
   });
 
+  const snapshot = (
+    role: WorkspaceRole,
+    folders: Array<{ id: string; name?: string; parentFolderId?: string | null; createdAt?: Date }> = [],
+    access: Record<string, string[]> = {},
+  ) => ({
+    member: { role },
+    folders,
+    accessibleFolderIds: new Map(Object.entries(access).map(([key, ids]) => [key, new Set(ids)])),
+  });
+
   it('omits inaccessible folders from a workspace listing', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([{ id: 'secret-folder', name: 'Payroll', parentFolderId: null }]);
-    authorizeFolder.mockRejectedValue(new NotFoundException());
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.STAFF, [
+      { id: 'secret-folder', name: 'Payroll', parentFolderId: null },
+    ], { viewFolder: [], viewFiles: [] }));
 
     await expect(service.list('workspace-a', 'staff-a')).resolves.toEqual({
       workspaceId: 'workspace-a',
@@ -80,12 +91,9 @@ describe('workspace storage authorization', () => {
   });
 
   it('lists unindexed files only from folders where the member can download files', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([{ id: 'download-folder' }, { id: 'view-only-folder' }]);
-    authorizeFolder.mockImplementation(async (_workspaceId: string, _userId: string, folderId: string, permission: string) => {
-      if (folderId !== 'download-folder' || permission !== 'downloadFiles') throw new NotFoundException();
-      return {};
-    });
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.STAFF, [], {
+      downloadFiles: ['download-folder'],
+    }));
     fileFindMany.mockResolvedValue([{
       id: 'visible-file',
       originalName: 'scan.pdf',
@@ -95,7 +103,7 @@ describe('workspace storage authorization', () => {
     const storage = new WorkspaceStorageService(
       { folder: { findMany: folderFindMany }, storedFile: { findMany: fileFindMany } } as unknown as PrismaService,
       {} as ObjectStorageService,
-      { authorizeWorkspace, authorizeFolder } as unknown as WorkspacesService,
+      { folderAccessSnapshot } as unknown as WorkspacesService,
       {} as never,
       { requireWriteAccess: jest.fn().mockResolvedValue(undefined) } as never,
     );
@@ -116,15 +124,14 @@ describe('workspace storage authorization', () => {
       }),
       select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
     }));
-    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'download-folder', 'downloadFiles');
-    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'view-only-folder', 'downloadFiles');
+    expect(folderAccessSnapshot).toHaveBeenCalledWith('workspace-a', 'staff-a', ['downloadFiles']);
   });
 
   it.each([WorkspaceRole.OWNER, WorkspaceRole.ADMIN])(
     'returns the latest ready recent files, including root files, for a %s',
     async (role) => {
       const createdAt = new Date('2026-11-30T12:00:00.000Z');
-      authorizeWorkspace.mockResolvedValue({ role });
+      folderAccessSnapshot.mockResolvedValue(snapshot(role));
       fileFindMany.mockResolvedValue([{
         id: 'recent-file',
         originalName: 'minutes.pdf',
@@ -167,12 +174,9 @@ describe('workspace storage authorization', () => {
 
   it('limits members recent files to folders where they have viewFiles permission', async () => {
     const newest = new Date('2026-11-30T12:00:00.000Z');
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([{ id: 'visible-folder' }, { id: 'private-folder' }]);
-    authorizeFolder.mockImplementation(async (_workspaceId: string, _userId: string, folderId: string, permission: string) => {
-      if (folderId !== 'visible-folder' || permission !== 'viewFiles') throw new NotFoundException();
-      return {};
-    });
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.STAFF, [], {
+      viewFiles: ['visible-folder'],
+    }));
     fileFindMany.mockResolvedValue([{
       id: 'visible-file',
       originalName: 'visible.pdf',
@@ -203,17 +207,14 @@ describe('workspace storage authorization', () => {
       orderBy: { createdAt: 'desc' },
       take: 5,
     }));
-    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'visible-folder', 'viewFiles');
-    expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'private-folder', 'viewFiles');
+    expect(folderAccessSnapshot).toHaveBeenCalledWith('workspace-a', 'staff-a', ['viewFiles']);
   });
 
   it('searches visible workspace files by OCR content without returning OCR text', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([{ id: 'visible-folder' }, { id: 'inaccessible-folder' }]);
-    authorizeFolder.mockImplementation(async (_workspaceId: string, _userId: string, folderId: string, permission: string) => {
-      if (folderId !== 'visible-folder' || permission !== 'viewFiles') throw new NotFoundException();
-      return {};
-    });
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.STAFF, [], {
+      viewFiles: ['visible-folder'],
+      downloadFiles: [],
+    }));
     const createdAt = new Date();
     fileFindMany.mockResolvedValue([{
       id: 'content-match',
@@ -228,7 +229,7 @@ describe('workspace storage authorization', () => {
     const storage = new WorkspaceStorageService(
       { folder: { findMany: folderFindMany }, storedFile: { findMany: fileFindMany } } as unknown as PrismaService,
       {} as ObjectStorageService,
-      { authorizeWorkspace, authorizeFolder } as unknown as WorkspacesService,
+      { folderAccessSnapshot } as unknown as WorkspacesService,
       {} as never,
       { requireWriteAccess: jest.fn().mockResolvedValue(undefined) } as never,
     );
@@ -261,6 +262,11 @@ describe('workspace storage authorization', () => {
       }),
       take: 50,
     }));
+    expect(folderAccessSnapshot).toHaveBeenCalledWith(
+      'workspace-a',
+      'staff-a',
+      ['viewFiles', 'downloadFiles'],
+    );
   });
 
   it('allows OCR updates for members with view access to the file', async () => {
@@ -324,7 +330,7 @@ describe('workspace storage authorization', () => {
   });
 
   it('includes root-level files only for workspace administrators in search', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.ADMIN });
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.ADMIN));
     fileFindMany.mockResolvedValue([{
       id: 'root-file',
       originalName: 'records.pdf',
@@ -682,15 +688,11 @@ describe('workspace storage authorization', () => {
   });
 
   it('shows an assigned subfolder at the top level when its parent is inaccessible', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([
+    folderAccessSnapshot.mockResolvedValue(snapshot(WorkspaceRole.STAFF, [
       { id: 'private-parent', name: 'Private', parentFolderId: null },
       { id: 'shared-child', name: 'Shared with me', parentFolderId: 'private-parent' },
-    ]);
-    authorizeFolder.mockImplementation(async (_workspaceId: string, _userId: string, folderId: string) => {
-      if (folderId === 'shared-child') return;
-      throw new NotFoundException();
-    });
+    ], { viewFolder: ['shared-child'], viewFiles: [] }));
+    fileFindMany.mockResolvedValue([]);
 
     await expect(service.list('workspace-a', 'staff-a')).resolves.toEqual({
       workspaceId: 'workspace-a',
@@ -698,7 +700,13 @@ describe('workspace storage authorization', () => {
       folders: [{ id: 'shared-child', name: 'Shared with me', parentFolderId: null }],
       files: [],
     });
-    expect(folderFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workspaceId: 'workspace-a' } }));
+    expect(folderAccessSnapshot).toHaveBeenCalledWith(
+      'workspace-a',
+      'staff-a',
+      ['viewFolder', 'viewFiles'],
+      true,
+      undefined,
+    );
   });
 
   it('checks download permission before reading an object', async () => {
@@ -721,9 +729,7 @@ describe('workspace storage authorization', () => {
   });
 
   it('does not turn non-authorization failures into empty folder results', async () => {
-    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.STAFF });
-    folderFindMany.mockResolvedValue([{ id: 'folder-a', name: 'Projects', parentFolderId: null }]);
-    authorizeFolder.mockRejectedValue(new Error('database unavailable'));
+    folderAccessSnapshot.mockRejectedValue(new Error('database unavailable'));
 
     await expect(service.list('workspace-a', 'staff-a')).rejects.toThrow('database unavailable');
   });

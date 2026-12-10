@@ -164,9 +164,15 @@ export function AmbassadorProgramPage() {
   const [page, setPage] = useState(1);
   const [applicationPage, setApplicationPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [transactionReferences, setTransactionReferences] = useState<Record<string, string>>({});
   const [transferConfirmations, setTransferConfirmations] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timeout);
+  }, [search]);
 
   const programQuery = useQuery({
     queryKey: ["admin-ambassador-program"],
@@ -177,9 +183,9 @@ export function AmbassadorProgramPage() {
     queryFn: () => apiRequest<ProgramSummary>("/admin/ambassador-program/summary"),
   });
   const ambassadorsQuery = useQuery({
-    queryKey: ["admin-ambassadors", page, search],
+    queryKey: ["admin-ambassadors", page, debouncedSearch],
     queryFn: () => apiRequest<PageResult<Ambassador>>(
-      `/admin/ambassadors?page=${page}&pageSize=20&q=${encodeURIComponent(search)}`,
+      `/admin/ambassadors?page=${page}&pageSize=20&q=${encodeURIComponent(debouncedSearch)}`,
     ),
   });
   const applicationsQuery = useQuery({

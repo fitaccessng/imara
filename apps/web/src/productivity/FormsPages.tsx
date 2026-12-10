@@ -1,6 +1,6 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clipboard, Eye, FilePlus2, Link2, Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, Clipboard, Eye, FilePlus2, Link2, Plus, Trash2 } from "lucide-react";
 import { useParams } from "react-router-dom";
 import { apiRequest } from "../lib/api";
 import { buildPublicAppUrl } from "../lib/public-url";
@@ -128,6 +128,7 @@ export function FormsPage() {
 
   const forms = formsQuery.data ?? [];
   const selectedIsCurrent = selectedForm ? forms.find((form) => form.id === selectedForm.id) : null;
+  const activeResponseForm = selectedForm ? selectedIsCurrent ?? selectedForm : null;
 
   function openForm(form: WorkspaceForm) {
     setSelectedForm(form);
@@ -170,7 +171,7 @@ export function FormsPage() {
                 {workspaces.length > 1 && <label className="flex flex-wrap items-center gap-3 text-sm text-slate-600">Workspace
                   <select value={workspace.id} onChange={(event) => selectWorkspace(event.target.value)} className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-slate-900">{workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
                 </label>}
-                <section className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,.85fr)]">
+                <section className={`grid gap-5 ${selectedForm && !draft ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,.85fr)]"}`}>
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-emerald-700">WORKSPACE FORMS</p><p className="mt-1 text-sm text-slate-500">{forms.length} forms</p></div><button type="button" onClick={() => { setSelectedForm(null); setDraft({ title: "", description: "", questions: [freshQuestion()] }); setMessage(""); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#102B46] px-4 text-sm font-semibold text-white"><FilePlus2 size={16} /> New form</button></div>
                     {formsQuery.isPending ? <p className="rounded-2xl bg-white p-6 text-sm text-slate-500">Loading forms…</p>
@@ -193,11 +194,25 @@ export function FormsPage() {
                     <button type="button" onClick={() => setDraft({ ...draft, questions: [...draft.questions, freshQuestion()] })} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 text-sm font-semibold text-slate-700"><Plus size={15} /> Add question</button>
                     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
                     <button disabled={save.isPending} className="min-h-11 w-full rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-50">{save.isPending ? "Saving…" : "Save form"}</button>
-                  </form> : selectedForm && <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900">Responses</h2><p className="text-xs text-slate-500">{selectedIsCurrent?.title ?? selectedForm.title}</p></div><button type="button" aria-label="Edit form" onClick={() => selectedIsCurrent && openForm(selectedIsCurrent)} className="text-sm font-semibold text-emerald-700">Edit form</button></div>
+                  </form> : activeResponseForm && <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div><p className="text-xs font-bold uppercase tracking-[.14em] text-emerald-700">FORM RESULTS</p><h2 className="mt-1 text-xl font-semibold text-slate-900">Responses</h2><p className="mt-1 text-sm text-slate-500">{activeResponseForm.title}</p></div>
+                      <div className="flex items-center gap-3"><span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">{responsesQuery.data?.length ?? activeResponseForm.responseCount} total</span><button type="button" aria-label="Edit form" onClick={() => selectedIsCurrent && openForm(selectedIsCurrent)} className="text-sm font-semibold text-emerald-700">Edit form</button></div>
+                    </div>
                     {responsesQuery.isPending ? <p className="text-sm text-slate-500">Loading responses…</p>
                       : responsesQuery.isError ? <p role="alert" className="text-sm text-red-700">{responsesQuery.error.message}</p>
-                        : responsesQuery.data?.length ? <div className="max-h-[600px] space-y-3 overflow-y-auto">{responsesQuery.data.map((response) => <article key={response.id} className="rounded-xl border border-slate-100 p-3"><p className="font-semibold text-slate-900">{response.respondentName}</p><p className="text-xs text-slate-500">{response.respondentEmail} · {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(response.submittedAt))}</p><dl className="mt-3 space-y-2 text-sm">{selectedForm.schema.questions.map((question) => <div key={question.id}><dt className="text-xs font-semibold text-slate-500">{question.prompt}</dt><dd className="mt-0.5 break-words text-slate-800">{formatAnswer(response.answers[question.id])}</dd></div>)}</dl></article>)}</div> : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No responses have been submitted yet.</p>}
+                        : responsesQuery.data?.length ? <div className="max-h-[720px] space-y-3 overflow-y-auto pr-1">{responsesQuery.data.map((response) => <article key={response.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                          <header className="flex flex-wrap items-start justify-between gap-3">
+                            <div><p className="font-semibold text-slate-900">{response.respondentName}</p><p className="mt-1 break-all text-xs text-slate-500">{response.respondentEmail}</p></div>
+                            <div className="text-right"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">Submitted</span><p className="mt-1 text-xs text-slate-500">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(response.submittedAt))}</p></div>
+                          </header>
+                          <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+                            {activeResponseForm.schema.questions.map((question) => <div key={question.id} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2.5">
+                              <dt className="text-xs font-semibold leading-5 text-slate-500">{question.prompt}</dt>
+                              <dd className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{question.type === "FILE_UPLOAD" && response.answers[question.id] ? "File attached" : formatAnswer(response.answers[question.id])}</dd>
+                            </div>)}
+                          </dl>
+                        </article>)}</div> : <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No responses have been submitted yet.</p>}
                   </div>}
                 </section>
                 {message && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}
@@ -212,8 +227,10 @@ export function FormsPage() {
 
 function formatAnswer(answer: unknown): string {
   if (typeof answer === "string" || typeof answer === "number") return String(answer);
-  if (Array.isArray(answer)) return answer.join(", ");
-  return answer ? JSON.stringify(answer) : "—";
+  if (typeof answer === "boolean") return answer ? "Yes" : "No";
+  if (Array.isArray(answer)) return answer.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join(", ");
+  if (answer && typeof answer === "object") return JSON.stringify(answer, null, 2);
+  return "—";
 }
 
 interface PublicForm {
@@ -230,7 +247,7 @@ export function PublicFormPage() {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [submittedResponse, setSubmittedResponse] = useState<{ id: string; submittedAt: string } | null>(null);
   const formQuery = useQuery({
     queryKey: ["public-workspace-form", token],
     queryFn: () => apiRequest<PublicForm>(`/public-forms/${encodeURIComponent(token)}`),
@@ -241,7 +258,7 @@ export function PublicFormPage() {
       method: "POST",
       body: JSON.stringify({ name: name.trim(), email: email.trim(), answers }),
     }),
-    onSuccess: () => setSubmitted(true),
+    onSuccess: (response) => setSubmittedResponse(response),
     onError: (cause) => setError(cause instanceof Error ? cause.message : "Your response could not be submitted."),
   });
 
@@ -284,7 +301,19 @@ export function PublicFormPage() {
       <main className="mx-auto max-w-2xl pb-10">
         {formQuery.isPending ? <p className="rounded-2xl bg-white p-6 text-sm text-slate-500">Loading form…</p>
           : formQuery.isError ? <p role="alert" className="rounded-2xl bg-white p-6 text-sm text-red-700">This form is unavailable or its link has been disabled.</p>
-            : submitted ? <div className="rounded-2xl border border-emerald-100 bg-white p-8 text-center"><span className="text-3xl text-emerald-700">✓</span><h2 className="mt-3 text-xl font-bold text-slate-900">Response submitted</h2><p className="mt-2 text-sm text-slate-600">Thank you. Your response has been sent to the workspace.</p></div>
+            : submittedResponse ? <section className="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm sm:p-7">
+              <div className="flex items-start gap-3 border-b border-slate-100 pb-5">
+                <CheckCircle2 className="mt-0.5 shrink-0 text-emerald-700" size={24} />
+                <div><h2 className="text-lg font-bold text-slate-900">Response submitted</h2><p className="mt-1 text-sm leading-6 text-slate-600">Thank you, {name}. Your response has been sent securely to the workspace.</p><p className="mt-2 text-xs text-slate-500">Submitted {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(submittedResponse.submittedAt))}</p></div>
+              </div>
+              <div className="mt-5">
+                <h3 className="text-sm font-semibold text-slate-900">Your answers</h3>
+                <dl className="mt-3 grid gap-3">
+                  <div className="rounded-lg bg-slate-50 px-3 py-2.5"><dt className="text-xs font-semibold text-slate-500">Name and email</dt><dd className="mt-1 break-words text-sm text-slate-800">{name} · {email}</dd></div>
+                  {questions.map((question) => <div key={question.id} className="rounded-lg bg-slate-50 px-3 py-2.5"><dt className="text-xs font-semibold leading-5 text-slate-500">{question.prompt}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{question.type === "FILE_UPLOAD" && answers[question.id] ? "File attached" : formatAnswer(answers[question.id])}</dd></div>)}
+                </dl>
+              </div>
+            </section>
               : <form onSubmit={submitForm} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
                 <div><h2 className="text-lg font-semibold text-slate-900">Your information</h2><div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium text-slate-700">Name<input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label><label className="text-sm font-medium text-slate-700">Email<input required type="email" maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label></div></div>
                 {questions.map((question) => <fieldset key={question.id} className="space-y-2"><legend className="text-sm font-semibold text-slate-800">{question.prompt}{question.required && <span className="ml-1 text-red-600" aria-label="required">*</span>}</legend>

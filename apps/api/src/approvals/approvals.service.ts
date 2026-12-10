@@ -182,15 +182,6 @@ export class ApprovalsService {
     });
   }
 
-  private async assertFileAccessible(workspaceId: string, userId: string, file: {
-    folderId: string | null;
-  }): Promise<void> {
-    const member = await this.membership(workspaceId, userId);
-    if (member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN) return;
-    if (!file.folderId) throw new NotFoundException('File not found');
-    await this.workspaces.authorizeFolder(workspaceId, userId, file.folderId, 'downloadFiles');
-  }
-
   async createRequest(workspaceId: string, userId: string, dto: CreateApprovalRequestDto) {
     await this.workspaceSubscriptions.requireWriteAccess(workspaceId);
     await this.membership(workspaceId, userId);
@@ -235,9 +226,15 @@ export class ApprovalsService {
       userId,
       ...template.steps.flatMap((step) => step.approvers.map((approver) => approver.member.userId)),
     ]);
-    for (const file of files) {
+    if (files.length) {
+      const attachmentFolderIds = files.map(({ folderId }) => folderId);
       for (const participantId of participantIds) {
-        await this.assertFileAccessible(workspaceId, participantId, file);
+        await this.workspaces.authorizeFolders(
+          workspaceId,
+          participantId,
+          attachmentFolderIds,
+          'downloadFiles',
+        );
       }
     }
 

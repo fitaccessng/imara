@@ -24,6 +24,7 @@ import { NotesModule } from './notes/notes.module';
 import { InsightsModule } from './insights/insights.module';
 import { DocumentsModule } from './documents/documents.module';
 import { OnlyOfficeModule } from './onlyoffice/onlyoffice.module';
+import { ScannerModule } from './scanner/scanner.module';
 import { HealthController } from './health.controller';
 import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
 
@@ -55,6 +56,7 @@ import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
     InsightsModule,
     DocumentsModule,
     OnlyOfficeModule,
+    ScannerModule,
   ],
   controllers: [HealthController],
   providers: [

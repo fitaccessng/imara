@@ -325,6 +325,7 @@ export class WorkspaceFormsService {
     const schema = this.validateSchema(form.schema, true) as unknown as { questions: JsonRecord[] };
     const questionMap = new Map(schema.questions.map((question) => [question.id as string, question]));
     const answers: JsonRecord = Object.create(null) as JsonRecord;
+    const fileUploadAnswers: Array<{ questionId: string; fileId: string }> = [];
     for (const [id, input] of Object.entries(dto.answers)) {
       const question = questionMap.get(id);
       if (!question) this.badRequest('Answer references an unknown question');
@@ -347,15 +348,7 @@ export class WorkspaceFormsService {
           || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input)) {
           this.badRequest('File upload answer is invalid');
         }
-        const upload = await this.prisma.workspaceFormUpload.findFirst({
-          where: {
-            workspaceId: form.workspaceId, formId: form.id, questionId: id, fileId: input,
-            responseId: null,
-            file: { is: { status: 'READY', deletedAt: null } },
-          },
-          select: { fileId: true },
-        });
-        if (!upload) this.badRequest('File upload answer is not available for this form question');
+        fileUploadAnswers.push({ questionId: id, fileId: input });
         answers[id] = input;
       } else if (type === 'MULTIPLE_CHOICE') {
         if (typeof input !== 'string' || !(question.choices as string[]).includes(input)) {
@@ -367,6 +360,27 @@ export class WorkspaceFormsService {
           || input.some((choice) => typeof choice !== 'string' || !(question.choices as string[]).includes(choice))
           || new Set(input).size !== input.length) this.badRequest('Checkbox answer is invalid');
         answers[id] = input;
+      }
+    }
+    if (fileUploadAnswers.length) {
+      const uniqueFileUploadAnswers = [...new Map(
+        fileUploadAnswers.map((answer) => [`${answer.questionId}:${answer.fileId}`, answer]),
+      ).values()];
+      const availableUploads = await this.prisma.workspaceFormUpload.findMany({
+        where: {
+          workspaceId: form.workspaceId,
+          formId: form.id,
+          responseId: null,
+          OR: uniqueFileUploadAnswers.map(({ questionId, fileId }) => ({ questionId, fileId })),
+          file: { is: { status: 'READY', deletedAt: null } },
+        },
+        select: { questionId: true, fileId: true },
+      });
+      const availablePairs = new Set(
+        availableUploads.map(({ questionId, fileId }) => `${questionId}:${fileId}`),
+      );
+      if (uniqueFileUploadAnswers.some(({ questionId, fileId }) => !availablePairs.has(`${questionId}:${fileId}`))) {
+        this.badRequest('File upload answer is not available for this form question');
       }
     }
     for (const question of schema.questions) {

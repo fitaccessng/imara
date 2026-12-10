@@ -44,53 +44,49 @@ export class WorkspaceStorageService {
   }
 
   async list(workspaceId: string, userId: string, folderId?: string) {
-    const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
+    const snapshot = await this.workspaces.folderAccessSnapshot(
+      workspaceId,
+      userId,
+      ['viewFolder', 'viewFiles'],
+      true,
+      folderId,
+    );
+    const member = snapshot.member;
     const isAdministrator = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN;
-    if (folderId) await this.allowedFolder(workspaceId, userId, folderId, 'viewFolder');
-    const [candidateFolders, files] = await Promise.all([
-      this.prisma.folder.findMany({
-        where: {
-          workspaceId,
-          ...(folderId ? { parentFolderId: folderId } : isAdministrator ? { parentFolderId: null } : {}),
+    const visibleFolderIds = snapshot.accessibleFolderIds.get('viewFolder')!;
+    const visibleFileFolderIds = snapshot.accessibleFolderIds.get('viewFiles')!;
+    if (folderId && !visibleFolderIds.has(folderId)) throw new NotFoundException('Folder not found');
+    const candidateFolders = snapshot.folders.filter((folder) =>
+      folderId
+        ? folder.parentFolderId === folderId
+        : isAdministrator
+          ? folder.parentFolderId === null
+          : true);
+    const files = isAdministrator || (folderId && visibleFileFolderIds.has(folderId))
+      ? await this.prisma.storedFile.findMany({
+        where: { workspaceId, folderId: folderId ?? null, status: StoredFileStatus.READY },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          userId: true,
+          originalName: true,
+          mimeType: true,
+          sizeBytes: true,
+          folderId: true,
+          createdAt: true,
+          initialContentDraft: true,
         },
-        orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
-        select: { id: true, name: true, parentFolderId: true, createdAt: true },
-      }),
-      isAdministrator || (folderId && await this.canViewFiles(workspaceId, userId, folderId))
-        ? this.prisma.storedFile.findMany({
-          where: { workspaceId, folderId: folderId ?? null, status: StoredFileStatus.READY },
-          orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            userId: true,
-            originalName: true,
-            mimeType: true,
-            sizeBytes: true,
-            folderId: true,
-            createdAt: true,
-            initialContentDraft: true,
-          },
-        })
-        : Promise.resolve([]),
-    ]);
+      })
+      : [];
     const visibleFolders: typeof candidateFolders = [];
     for (const folder of candidateFolders) {
-      try {
-        await this.allowedFolder(workspaceId, userId, folder.id, 'viewFolder');
-        if (!folderId && !isAdministrator && folder.parentFolderId) {
-          try {
-            await this.allowedFolder(workspaceId, userId, folder.parentFolderId, 'viewFolder');
-            continue;
-          } catch (error) {
-            if (!(error instanceof NotFoundException)) throw error;
-            visibleFolders.push({ ...folder, parentFolderId: null });
-            continue;
-          }
-        }
-        visibleFolders.push(folder);
-      } catch (error) {
-        if (!(error instanceof NotFoundException)) throw error;
+      if (!visibleFolderIds.has(folder.id)) continue;
+      if (!folderId && !isAdministrator && folder.parentFolderId) {
+        if (visibleFolderIds.has(folder.parentFolderId)) continue;
+        visibleFolders.push({ ...folder, parentFolderId: null });
+        continue;
       }
+      visibleFolders.push(folder);
     }
     return {
       workspaceId, folderId: folderId ?? null, folders: visibleFolders,
@@ -104,11 +100,12 @@ export class WorkspaceStorageService {
   }
 
   async listUnindexed(workspaceId: string, userId: string) {
-    const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
+    const snapshot = await this.workspaces.folderAccessSnapshot(workspaceId, userId, ['downloadFiles']);
+    const member = snapshot.member;
     const isAdministrator = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN;
     const visibleFolderIds = isAdministrator
       ? undefined
-      : await this.accessibleFileFolderIds(workspaceId, userId, 'downloadFiles');
+      : [...snapshot.accessibleFolderIds.get('downloadFiles')!];
 
     if (visibleFolderIds?.length === 0) return [];
 
@@ -134,11 +131,12 @@ export class WorkspaceStorageService {
   }
 
   async recentFiles(workspaceId: string, userId: string) {
-    const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
+    const snapshot = await this.workspaces.folderAccessSnapshot(workspaceId, userId, ['viewFiles']);
+    const member = snapshot.member;
     const isAdministrator = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN;
     const visibleFolderIds = isAdministrator
       ? undefined
-      : await this.accessibleFileFolderIds(workspaceId, userId, 'viewFiles');
+      : [...snapshot.accessibleFolderIds.get('viewFiles')!];
 
     if (visibleFolderIds?.length === 0) return { workspaceId, files: [] };
 
@@ -192,14 +190,19 @@ export class WorkspaceStorageService {
   async search(workspaceId: string, userId: string, query: string) {
     const term = query.trim();
     if (!term) throw new BadRequestException('Search query cannot be empty');
-    const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
+    const snapshot = await this.workspaces.folderAccessSnapshot(
+      workspaceId,
+      userId,
+      ['viewFiles', 'downloadFiles'],
+    );
+    const member = snapshot.member;
     const isAdministrator = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN;
     const visibleFolderIds = isAdministrator
       ? undefined
-      : await this.accessibleFileFolderIds(workspaceId, userId, 'viewFiles');
+      : [...snapshot.accessibleFolderIds.get('viewFiles')!];
     const downloadableFolderIds = isAdministrator
       ? undefined
-      : await this.accessibleFileFolderIds(workspaceId, userId, 'downloadFiles');
+      : [...snapshot.accessibleFolderIds.get('downloadFiles')!];
     const files = visibleFolderIds?.length === 0
       ? []
       : await this.prisma.storedFile.findMany({
@@ -241,36 +244,6 @@ export class WorkspaceStorageService {
         matchedBy: originalName.toLocaleLowerCase().includes(term.toLocaleLowerCase()) ? 'name' : 'content',
       })),
     };
-  }
-
-  private async accessibleFileFolderIds(workspaceId: string, userId: string, permission: string) {
-    const folders = await this.prisma.folder.findMany({
-      where: { workspaceId },
-      select: { id: true },
-    });
-    const accessible = await Promise.all(folders.map(async ({ id }) =>
-      (await this.hasFilePermission(workspaceId, userId, id, permission)) ? id : null));
-    return accessible.filter((id): id is string => id !== null);
-  }
-
-  private async hasFilePermission(workspaceId: string, userId: string, folderId: string, permission: string) {
-    try {
-      await this.allowedFolder(workspaceId, userId, folderId, permission);
-      return true;
-    } catch (error) {
-      if (error instanceof NotFoundException) return false;
-      throw error;
-    }
-  }
-
-  private async canViewFiles(workspaceId: string, userId: string, folderId: string) {
-    try {
-      await this.allowedFolder(workspaceId, userId, folderId, 'viewFiles');
-      return true;
-    } catch (error) {
-      if (error instanceof NotFoundException) return false;
-      throw error;
-    }
   }
 
   async getFolder(workspaceId: string, userId: string, folderId: string) {
