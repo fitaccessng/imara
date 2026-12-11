@@ -235,9 +235,26 @@ export class EventsService {
     if (pending) throw new ConflictException('Event uploads are still in progress; retry deletion shortly');
     const files = await this.prisma.storedFile.findMany({
       where: { eventId: id, status: { in: [StoredFileStatus.READY, StoredFileStatus.DELETING] } },
-      select: { id: true },
     });
-    for (const file of files) await this.storage.permanentlyDeleteEventFile(userId, file.id);
+    const versionsByFile = new Map<string, Array<{ objectKey: string; sizeBytes: bigint }>>();
+    if (files.length) {
+      try {
+        const versions = await this.prisma.storedFileVersion.findMany({
+          where: { storedFileId: { in: files.map(({ id: fileId }) => fileId) } },
+          select: { storedFileId: true, objectKey: true, sizeBytes: true },
+        });
+        for (const version of versions) {
+          const fileVersions = versionsByFile.get(version.storedFileId) ?? [];
+          fileVersions.push({ objectKey: version.objectKey, sizeBytes: version.sizeBytes });
+          versionsByFile.set(version.storedFileId, fileVersions);
+        }
+      } catch {
+        // Per-file deletion retains its normal version lookup if the batch read fails.
+      }
+    }
+    for (const file of files) {
+      await this.storage.permanentlyDeleteEventFile(userId, file.id, file, versionsByFile.get(file.id));
+    }
     await this.prisma.event.delete({ where: { id } });
   }
 

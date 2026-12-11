@@ -116,11 +116,27 @@ export function RemindersPage() {
   const actionMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: "complete" | "cancel" }) =>
       apiRequest(`/workspaces/${workspace!.id}/reminders/${id}/${action}`, { method: "POST" }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["workspace-reminders", workspace?.id] });
-      setError("");
+    onMutate: async ({ id }) => {
+      const queryKey = ["workspace-reminders", workspace?.id] as const;
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<Reminder[]>(queryKey);
+      let optimistic: Reminder[] | undefined;
+      if (previous) {
+        optimistic = previous.filter((reminder) => reminder.id !== id);
+        queryClient.setQueryData<Reminder[]>(queryKey, optimistic);
+      }
+      return { queryKey, previous, optimistic };
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : "The reminder could not be updated."),
+    onError: (cause, _variables, context) => {
+      if (context?.previous && queryClient.getQueryData(context.queryKey) === context.optimistic) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setError(cause instanceof Error ? cause.message : "The reminder could not be updated.");
+    },
+    onSuccess: () => setError(""),
+    onSettled: async (_result, _error, _variables, context) => {
+      await queryClient.invalidateQueries({ queryKey: context?.queryKey ?? ["workspace-reminders", workspace?.id] });
+    },
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {

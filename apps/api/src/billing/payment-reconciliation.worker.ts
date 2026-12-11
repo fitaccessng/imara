@@ -53,7 +53,15 @@ export class PaymentReconciliationWorker implements OnModuleInit, OnModuleDestro
         },
         orderBy: { id: 'asc' },
         take: BATCH_SIZE,
-        select: { id: true, checkoutId: true },
+        select: {
+          id: true,
+          userId: true,
+          checkoutId: true,
+          plan: true,
+          amountMinor: true,
+          currency: true,
+          user: { select: { email: true } },
+        },
       });
       if (!attempts.length) {
         this.cursor = null;
@@ -64,7 +72,7 @@ export class PaymentReconciliationWorker implements OnModuleInit, OnModuleDestro
         this.cursor = attempt.id;
         if (!attempt.checkoutId) continue;
         try {
-          await this.payments.verifyCheckoutForAdmin(attempt.checkoutId);
+          await this.payments.verifySelectedCheckoutForAdmin(attempt);
         } catch (error) {
           this.logger.warn(`Could not reconcile Bachs payment attempt ${attempt.id}: ${
             error instanceof Error ? error.message : 'unknown error'

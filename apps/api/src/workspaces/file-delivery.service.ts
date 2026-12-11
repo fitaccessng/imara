@@ -54,14 +54,15 @@ export class FileDeliveryService {
     if (recipients.length !== userIds.length) throw new NotFoundException('One or more workspace recipients were not found');
 
     const deliveries = await this.prisma.$transaction(async (tx) => {
-      const created = [];
-      for (const recipientId of userIds) {
-        created.push(await tx.fileDelivery.create({
-          data: { workspaceId, fileId, senderId, recipientId, message: dto.message?.trim() || null },
-          select: { id: true, workspaceId: true, fileId: true, senderId: true, recipientId: true, message: true, createdAt: true },
-        }));
-      }
-      return created;
+      if (!userIds.length) return [];
+      const created = await tx.fileDelivery.createManyAndReturn({
+        data: userIds.map((recipientId) => ({
+          workspaceId, fileId, senderId, recipientId, message: dto.message?.trim() || null,
+        })),
+        select: { id: true, workspaceId: true, fileId: true, senderId: true, recipientId: true, message: true, createdAt: true },
+      });
+      const createdByRecipient = new Map(created.map((delivery) => [delivery.recipientId, delivery]));
+      return userIds.map((recipientId) => createdByRecipient.get(recipientId)!);
     });
 
     if (emailRecipients.length) {

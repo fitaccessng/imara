@@ -18,12 +18,12 @@ describe('FileDeliveryService', () => {
   const authorizeFolder = jest.fn();
   const findFile = jest.fn();
   const findMembers = jest.fn();
-  const createDelivery = jest.fn();
+  const createDeliveries = jest.fn();
   const findDeliveries = jest.fn();
   const findDelivery = jest.fn();
   const auditCreate = jest.fn();
   const transaction = jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
-    fileDelivery: { create: createDelivery },
+    fileDelivery: { createManyAndReturn: createDeliveries },
   }));
   const getObject = jest.fn();
   const sendFileAttachment = jest.fn();
@@ -50,8 +50,11 @@ describe('FileDeliveryService', () => {
     authorizeWorkspace.mockResolvedValue({ status: 'ACTIVE', role: 'STAFF' });
     authorizeFolder.mockResolvedValue({});
     findFile.mockResolvedValue(file);
-    findMembers.mockResolvedValue([{ userId: 'recipient-1' }]);
-    createDelivery.mockResolvedValue({ id: 'delivery-1', recipientId: 'recipient-1' });
+    findMembers.mockResolvedValue([{ userId: 'recipient-1' }, { userId: 'recipient-2' }]);
+    createDeliveries.mockResolvedValue([
+      { id: 'delivery-2', recipientId: 'recipient-2' },
+      { id: 'delivery-1', recipientId: 'recipient-1' },
+    ]);
     getObject.mockResolvedValue({ body: Readable.from(Buffer.from('file')) });
     sendFileAttachment.mockResolvedValue(undefined);
   });
@@ -67,11 +70,17 @@ describe('FileDeliveryService', () => {
 
   it('creates private workspace deliveries and sends the requested attachment', async () => {
     const result = await service.send('workspace-1', 'sender-1', 'file-1', {
-      recipientUserIds: ['recipient-1'], emailRecipients: ['person@example.com'], message: 'Please review',
+      recipientUserIds: ['recipient-1', 'recipient-2'], emailRecipients: ['person@example.com'], message: 'Please review',
     });
-    expect(result).toEqual({ deliveries: [{ id: 'delivery-1', recipientId: 'recipient-1' }], emailed: true });
-    expect(createDelivery).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ senderId: 'sender-1', recipientId: 'recipient-1', fileId: 'file-1' }),
+    expect(result).toEqual({
+      deliveries: [{ id: 'delivery-1', recipientId: 'recipient-1' }, { id: 'delivery-2', recipientId: 'recipient-2' }],
+      emailed: true,
+    });
+    expect(createDeliveries).toHaveBeenCalledWith(expect.objectContaining({
+      data: [
+        expect.objectContaining({ senderId: 'sender-1', recipientId: 'recipient-1', fileId: 'file-1' }),
+        expect.objectContaining({ senderId: 'sender-1', recipientId: 'recipient-2', fileId: 'file-1' }),
+      ],
     }));
     expect(sendFileAttachment).toHaveBeenCalledWith(
       ['person@example.com'], 'Acme Business', 'report.pdf', 'application/pdf', expect.any(Readable), 'Please review',
@@ -82,6 +91,7 @@ describe('FileDeliveryService', () => {
     sendFileAttachment.mockRejectedValue(new Error('smtp failed'));
     await expect(service.send('workspace-1', 'sender-1', 'file-1', { emailRecipients: ['person@example.com'] }))
       .rejects.toThrow('smtp failed');
+    expect(createDeliveries).not.toHaveBeenCalled();
   });
 
   it('lists only current-user inbox/outbox rows in the inbox UI response shape', async () => {

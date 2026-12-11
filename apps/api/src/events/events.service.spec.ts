@@ -32,13 +32,18 @@ describe('EventsService media access', () => {
     galleryPasscodeHash: '',
   };
   const prisma = {
-    event: { findFirst: jest.fn() },
+    event: {
+      findFirst: jest.fn(),
+      updateMany: jest.fn(),
+      delete: jest.fn(),
+    },
     eventGalleryGrant: {
       create: jest.fn(),
       findFirst: jest.fn(),
       deleteMany: jest.fn(),
     },
-    storedFile: { findMany: jest.fn() },
+    storedFile: { findMany: jest.fn(), count: jest.fn() },
+    storedFileVersion: { findMany: jest.fn() },
   };
   const objects = { get: jest.fn() };
   const service = new EventsService(
@@ -161,6 +166,47 @@ describe('EventsService media access', () => {
 
     await expect(service.gallery('private-gallery-token')).rejects.toThrow('Gallery not found');
     expect(prisma.storedFile.findMany).not.toHaveBeenCalled();
+  });
+
+  it('batches version reads before deleting event files', async () => {
+    const files = [
+      { id: 'file-1', eventId: event.id, userId: event.ownerUserId, status: 'READY' },
+      { id: 'file-2', eventId: event.id, userId: event.ownerUserId, status: 'DELETING' },
+    ];
+    const versionRows = [
+      { storedFileId: 'file-1', objectKey: 'file-1-version', sizeBytes: 3n },
+      { storedFileId: 'file-2', objectKey: 'file-2-version', sizeBytes: 4n },
+    ];
+    prisma.event.updateMany.mockResolvedValue({ count: 1 });
+    prisma.event.findFirst.mockResolvedValue(event);
+    prisma.storedFile.count.mockResolvedValue(0);
+    prisma.storedFile.findMany.mockResolvedValue(files);
+    prisma.storedFileVersion.findMany.mockResolvedValue(versionRows);
+    const storage = {
+      recoverExpiredReservations: jest.fn().mockResolvedValue(undefined),
+      permanentlyDeleteEventFile: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new EventsService(
+      prisma as never,
+      storage as never,
+      objects as unknown as ObjectStorageService,
+      {} as never,
+    );
+
+    await service.delete(event.ownerUserId, event.id);
+
+    expect(prisma.storedFileVersion.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.storedFileVersion.findMany).toHaveBeenCalledWith({
+      where: { storedFileId: { in: ['file-1', 'file-2'] } },
+      select: { storedFileId: true, objectKey: true, sizeBytes: true },
+    });
+    expect(storage.permanentlyDeleteEventFile).toHaveBeenNthCalledWith(
+      1, event.ownerUserId, 'file-1', files[0], [{ objectKey: 'file-1-version', sizeBytes: 3n }],
+    );
+    expect(storage.permanentlyDeleteEventFile).toHaveBeenNthCalledWith(
+      2, event.ownerUserId, 'file-2', files[1], [{ objectKey: 'file-2-version', sizeBytes: 4n }],
+    );
+    expect(prisma.event.delete).toHaveBeenCalledWith({ where: { id: event.id } });
   });
 
   it('issues a short-lived hashed grant after passcode verification, then serves media', async () => {

@@ -360,6 +360,8 @@ function EventPreview() {
           src={eventPhotos[0].src}
           alt={eventPhotos[0].alt}
           className="h-full w-full object-cover"
+          loading="lazy"
+          decoding="async"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#102B46]/85 via-[#102B46]/15 to-transparent" />
 
@@ -452,6 +454,8 @@ function GalleryPreview() {
             src={eventPhotos[0].src}
             alt={eventPhotos[0].alt}
             className="h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
           <div className="absolute bottom-3 left-3 text-white">
@@ -473,6 +477,8 @@ function GalleryPreview() {
               src={photo.src}
               alt={photo.alt}
               className="h-full w-full object-cover transition duration-500 hover:scale-105"
+              loading="lazy"
+              decoding="async"
             />
           </div>
         ))}
@@ -526,6 +532,8 @@ function GuestJourneyPreview() {
               src={eventPhotos[1].src}
               alt="Event photo on a mobile screen"
               className="h-[105px] w-full object-cover"
+              loading="lazy"
+              decoding="async"
             />
           </div>
           <p className="mt-3 text-center text-[10px] font-bold text-[#102B46]">
@@ -837,6 +845,7 @@ export function FeaturesPage() {
                     src={photo.src}
                     alt={photo.alt}
                     loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover transition duration-500 hover:scale-105"
                   />
                 </div>

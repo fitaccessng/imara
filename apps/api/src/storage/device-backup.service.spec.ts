@@ -593,6 +593,25 @@ describe('DeviceBackupService', () => {
     }));
   });
 
+  it('uses batched session artifact relations during cleanup instead of per-session reads', async () => {
+    prisma.deviceBackupUploadSession.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{
+        ...state,
+        status: DeviceBackupUploadStatus.COMPLETED,
+        artifactsCleanedAt: null,
+        parts: [{ objectKey: `${userId}/part` }],
+        artifacts: [{ objectKey: `${userId}/artifact` }],
+      }]);
+
+    await service.cleanupExpiredUploads();
+
+    expect(prisma.deviceBackupUploadPart.findMany).not.toHaveBeenCalled();
+    expect(prisma.deviceBackupUploadArtifact.findMany).not.toHaveBeenCalled();
+    expect(objects.delete).toHaveBeenCalledWith(`${userId}/part`);
+    expect(objects.delete).toHaveBeenCalledWith(`${userId}/artifact`);
+  });
+
   it('rejects invalid MIME metadata before reserving quota', async () => {
     await expect(service.createUpload(userId, {
       name: 'archive.bin',

@@ -207,6 +207,7 @@ describe('StorageService quota-safe uploads', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(prisma.storedFileVersion.findMany).mockResolvedValue([]);
     subscriptionFindUnique.mockResolvedValue({
       id: 'subscription-id',
       plan: 'FREE',
@@ -1043,6 +1044,57 @@ describe('StorageService quota-safe uploads', () => {
     expect(transactionClient.subscription.updateMany).toHaveBeenCalledWith({
       where: { userId: 'owner-id', storageReservedBytes: { gte: 12n } },
       data: { storageReservedBytes: { decrement: 12n } },
+    });
+  });
+
+  it('batches version reads for stale reservations after claiming each file', async () => {
+    const staleFiles = [
+      { ...fileRow, id: 'stale-1', objectKey: 'owner-id/stale-1', createdAt: new Date(0) },
+      { ...fileRow, id: 'stale-2', objectKey: 'owner-id/stale-2', createdAt: new Date(0) },
+    ];
+    storedFileFindMany.mockResolvedValue(staleFiles);
+    jest.mocked(prisma.storedFile.updateMany).mockResolvedValue({ count: 1 });
+    jest.mocked(prisma.storedFileVersion.findMany).mockResolvedValue([
+      { storedFileId: 'stale-1', objectKey: 'owner-id/stale-1-version', sizeBytes: 3n },
+      { storedFileId: 'stale-2', objectKey: 'owner-id/stale-2-version', sizeBytes: 4n },
+    ] as never);
+
+    await (service as any).cleanExpiredReservations('owner-id');
+
+    expect(prisma.storedFile.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma.storedFileVersion.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.storedFileVersion.findMany).toHaveBeenCalledWith({
+      where: { storedFileId: { in: ['stale-1', 'stale-2'] } },
+      select: { storedFileId: true, objectKey: true, sizeBytes: true },
+    });
+    expect(objects.delete).toHaveBeenCalledWith('owner-id/stale-1-version');
+    expect(objects.delete).toHaveBeenCalledWith('owner-id/stale-2-version');
+  });
+
+  it('uses the event deletion file row without an extra ownership read', async () => {
+    const eventFile = {
+      ...fileRow,
+      eventId: 'event-id',
+      status: StoredFileStatus.READY,
+      quotaReserved: false,
+    };
+    const deletingRow = { ...eventFile, status: StoredFileStatus.DELETING };
+    transactionClient.storedFile.findFirst.mockResolvedValue(deletingRow);
+
+    await service.permanentlyDeleteEventFile('owner-id', eventFile.id, eventFile, [
+      { objectKey: 'owner-id/version', sizeBytes: 2n },
+    ]);
+
+    expect(prisma.storedFile.findFirst).not.toHaveBeenCalled();
+    expect(prisma.storedFileVersion.findMany).not.toHaveBeenCalled();
+    expect(prisma.storedFile.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: eventFile.id,
+        userId: 'owner-id',
+        eventId: eventFile.eventId,
+        status: StoredFileStatus.READY,
+      },
+      data: { status: StoredFileStatus.DELETING },
     });
   });
 

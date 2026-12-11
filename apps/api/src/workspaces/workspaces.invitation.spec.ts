@@ -21,24 +21,30 @@ describe('workspace invitation acceptance', () => {
   const userFindUnique = jest.fn();
   const invitationFindMany = jest.fn();
   const invitationFindUnique = jest.fn();
+  const workspaceMemberFindUnique = jest.fn();
   const userFindInTransaction = jest.fn();
   const memberFindUnique = jest.fn();
   const memberCreate = jest.fn();
-  const folderFindFirst = jest.fn();
-  const permissionCreate = jest.fn();
+  const folderFindMany = jest.fn();
+  const permissionCreateMany = jest.fn();
   const invitationUpdateMany = jest.fn();
   const auditCreate = jest.fn();
   const notificationCreate = jest.fn();
   const workspaceFindUniqueOrThrow = jest.fn();
+  const invitationUpsert = jest.fn();
+  const sendWorkspaceInvitation = jest.fn();
+  const mailer = { isConfigured: jest.fn(), sendWorkspaceInvitation };
   const transaction = jest.fn();
   const prisma = {
     user: { findUnique: userFindUnique },
     workspaceInvitation: { findMany: invitationFindMany, findUnique: invitationFindUnique },
+    workspaceMember: { findUnique: workspaceMemberFindUnique },
+    folder: { findMany: folderFindMany },
     $transaction: transaction,
   } as unknown as PrismaService;
   const service = new WorkspacesService(
     prisma,
-    {} as MailerService,
+    mailer as unknown as MailerService,
     {} as PlanCatalogueService,
     { requireWriteAccess: jest.fn().mockResolvedValue(undefined) } as never,
   );
@@ -48,6 +54,41 @@ describe('workspace invitation acceptance', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
+    mailer.isConfigured.mockReturnValue(true);
+    sendWorkspaceInvitation.mockResolvedValue(undefined);
+  });
+
+  it('validates all initial invitation folders with one query', async () => {
+    const actor = { role: WorkspaceRole.OWNER, workspace: { ownerUserId: 'owner-id', name: 'Team' } };
+    jest.spyOn(service as any, 'requireAdmin').mockResolvedValue(actor);
+    jest.spyOn(service as any, 'assertManagerRoleAvailable').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'assertStaffCapacity').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'audit').mockResolvedValue(undefined);
+    userFindUnique.mockResolvedValue(null);
+    workspaceMemberFindUnique.mockResolvedValue(null);
+    invitationFindUnique.mockResolvedValue(null);
+    folderFindMany.mockResolvedValue([{ id: 'folder-second' }, { id: 'folder-first' }]);
+    invitationUpsert.mockResolvedValue({ id: 'invitation-id' });
+    transaction.mockImplementation(async (callback: (client: unknown) => Promise<unknown>) => callback({
+      workspaceInvitation: { upsert: invitationUpsert },
+    }));
+
+    await expect(service.invite('workspace-id', 'owner-id', {
+      email: 'person@example.com',
+      role: WorkspaceRole.STAFF,
+      initialPermissions: [
+        { folderId: 'folder-first', permissionKeys: ['viewFolder'], inherit: true },
+        { folderId: 'folder-second', permissionKeys: ['uploadFile'], inherit: false },
+      ],
+    })).resolves.toMatchObject({ id: 'invitation-id', email: 'person@example.com' });
+
+    expect(folderFindMany).toHaveBeenCalledTimes(1);
+    expect(folderFindMany).toHaveBeenCalledWith({
+      where: { id: { in: ['folder-first', 'folder-second'] }, workspaceId: 'workspace-id' },
+      select: { id: true },
+    });
+    expect(invitationUpsert).toHaveBeenCalledTimes(1);
+    expect(sendWorkspaceInvitation).toHaveBeenCalledTimes(1);
   });
 
   it('only auto-accepts one live invitation after the account email is verified', async () => {
@@ -99,8 +140,16 @@ describe('workspace invitation acceptance', () => {
       status: InvitationStatus.PENDING,
       expiresAt: new Date(Date.now() + 60_000),
       initialPermissions: [{
-        folderId: 'folder-id',
+        folderId: 'folder-first',
         permissionKeys: ['viewFolder', 'uploadFile'],
+        inherit: true,
+      }, {
+        folderId: 'folder-second',
+        permissionKeys: ['viewFiles'],
+        inherit: false,
+      }, {
+        folderId: 'missing-folder',
+        permissionKeys: ['downloadFiles'],
         inherit: true,
       }],
       invitedById: 'owner-id',
@@ -114,8 +163,8 @@ describe('workspace invitation acceptance', () => {
       user: { findUnique: userFindInTransaction },
       workspace: { findUniqueOrThrow: workspaceFindUniqueOrThrow },
       workspaceMember: { findUnique: memberFindUnique, create: memberCreate },
-      folder: { findFirst: folderFindFirst },
-      folderPermission: { create: permissionCreate },
+      folder: { findMany: folderFindMany },
+      folderPermission: { createMany: permissionCreateMany },
       auditLog: { create: auditCreate },
       notification: { create: notificationCreate },
     };
@@ -124,8 +173,8 @@ describe('workspace invitation acceptance', () => {
     workspaceFindUniqueOrThrow.mockResolvedValue({ ownerUserId: 'owner-id', name: 'Team' });
     memberFindUnique.mockResolvedValue(null);
     memberCreate.mockResolvedValue(member);
-    folderFindFirst.mockResolvedValue({ id: 'folder-id' });
-    permissionCreate.mockResolvedValue({});
+    folderFindMany.mockResolvedValue([{ id: 'folder-second' }, { id: 'folder-first' }]);
+    permissionCreateMany.mockResolvedValue({ count: 2 });
     invitationUpdateMany.mockResolvedValue({ count: 1 });
     transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
     jest.spyOn(service as any, 'assertManagerRoleAvailable').mockResolvedValue(undefined);
@@ -150,17 +199,31 @@ describe('workspace invitation acceptance', () => {
         displayName: 'Invited Person',
       },
     });
-    expect(permissionCreate).toHaveBeenCalledWith({
-      data: {
+    expect(folderFindMany).toHaveBeenCalledTimes(1);
+    expect(folderFindMany).toHaveBeenCalledWith({
+      where: { id: { in: ['folder-first', 'folder-second', 'missing-folder'] }, workspaceId: 'workspace-id' },
+      select: { id: true },
+    });
+    expect(permissionCreateMany).toHaveBeenCalledWith({
+      data: [{
         workspaceId: 'workspace-id',
-        folderId: 'folder-id',
+        folderId: 'folder-first',
         memberId: 'member-id',
         effect: FolderPermissionEffect.GRANT,
         permissionKeys: ['viewFolder', 'uploadFile'],
         inherit: true,
         createdById: 'owner-id',
         updatedById: 'owner-id',
-      },
+      }, {
+        workspaceId: 'workspace-id',
+        folderId: 'folder-second',
+        memberId: 'member-id',
+        effect: FolderPermissionEffect.GRANT,
+        permissionKeys: ['viewFiles'],
+        inherit: false,
+        createdById: 'owner-id',
+        updatedById: 'owner-id',
+      }],
     });
     expect(invitationUpdateMany).toHaveBeenCalledWith({
       where: { id: 'invitation-id', status: InvitationStatus.PENDING, tokenHash },

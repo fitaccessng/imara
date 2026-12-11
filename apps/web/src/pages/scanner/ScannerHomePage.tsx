@@ -486,7 +486,7 @@ export function ScannerHomePage() {
             {imageUrl ? (
               <>
                 <div className="ai-scanner-image-frame">
-                  <img src={imageUrl} alt={`${showOriginal ? "Original" : "Enhanced"} preview of ${selectedPage?.name ?? "scan"}`} />
+                  <img src={imageUrl} alt={`${showOriginal ? "Original" : "Enhanced"} preview of ${selectedPage?.name ?? "scan"}`} decoding="async" />
                 </div>
                 <div className="ai-scanner-edit-actions">
                   <button type="button" disabled={busy || saving} onClick={() => void editSelectedImage((blob) => rotateScanImage(blob, -1))}><RotateCcw size={15} /> Rotate left</button>

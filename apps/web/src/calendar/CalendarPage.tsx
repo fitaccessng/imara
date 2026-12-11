@@ -140,8 +140,26 @@ export function CalendarPage({ shared = false }: { shared?: boolean }) {
   });
   const deleteEvent = useMutation({
     mutationFn: (id: string) => apiRequest(`${eventsPath}/${id}`, { method: "DELETE" }),
-    onSuccess: refresh,
-    onError: (cause) => setError(cause instanceof Error ? cause.message : "The calendar item could not be deleted."),
+    onMutate: async (id) => {
+      const queryKey = ["calendar-events", shared ? workspaceId : "personal"] as const;
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<CalendarEvent[]>(queryKey);
+      let optimistic: CalendarEvent[] | undefined;
+      if (previous) {
+        optimistic = previous.filter((event) => event.id !== id);
+        queryClient.setQueryData<CalendarEvent[]>(queryKey, optimistic);
+      }
+      return { queryKey, previous, optimistic };
+    },
+    onError: (cause, _id, context) => {
+      if (context?.previous && queryClient.getQueryData(context.queryKey) === context.optimistic) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setError(cause instanceof Error ? cause.message : "The calendar item could not be deleted.");
+    },
+    onSettled: async (_result, _error, _id, context) => {
+      await queryClient.invalidateQueries({ queryKey: context?.queryKey ?? ["calendar-events", shared ? workspaceId : "personal"] });
+    },
   });
 
   function closeForm() {
@@ -190,6 +208,7 @@ export function CalendarPage({ shared = false }: { shared?: boolean }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (deleteEvent.isPending) return;
     setError("");
     if (new Date(endsAt) <= new Date(startsAt)) {
       setError("The end time must be after the start time.");
@@ -291,7 +310,7 @@ export function CalendarPage({ shared = false }: { shared?: boolean }) {
                     {event.linkedMeeting && <small>Meeting: {event.linkedMeeting.title}</small>}
                     {canManage && <div className="calendar-event-actions">
                       <button type="button" onClick={() => openEdit(event)}><Pencil size={13} /> Edit</button>
-                      <button type="button" disabled={deleteEvent.isPending} onClick={() => { if (window.confirm(`Delete “${event.title}”?`)) deleteEvent.mutate(event.id); }}><Trash2 size={13} /> Delete</button>
+                      <button type="button" disabled={deleteEvent.isPending || saveEvent.isPending} onClick={() => { if (window.confirm(`Delete “${event.title}”?`)) deleteEvent.mutate(event.id); }}><Trash2 size={13} /> Delete</button>
                     </div>}
                   </div>
                 </article>;
@@ -357,7 +376,7 @@ export function CalendarPage({ shared = false }: { shared?: boolean }) {
                     })}</div>}
             </fieldset>}
             {error && <p className="calendar-form-error" role="alert">{error}</p>}
-            <footer><button type="button" className="calendar-cancel-button" disabled={saveEvent.isPending} onClick={closeForm}>Cancel</button><button type="submit" className="calendar-add-button" disabled={saveEvent.isPending}>{saveEvent.isPending ? "Saving…" : editing ? "Save changes" : "Add item"}</button></footer>
+            <footer><button type="button" className="calendar-cancel-button" disabled={saveEvent.isPending} onClick={closeForm}>Cancel</button><button type="submit" className="calendar-add-button" disabled={saveEvent.isPending || deleteEvent.isPending}>{saveEvent.isPending ? "Saving…" : editing ? "Save changes" : "Add item"}</button></footer>
           </form>
         </section>
       </div>}

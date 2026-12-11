@@ -27,6 +27,7 @@ import { OnlyOfficeModule } from './onlyoffice/onlyoffice.module';
 import { ScannerModule } from './scanner/scanner.module';
 import { HealthController } from './health.controller';
 import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
+import { DeviceBackupsModule } from './device-backups/device-backups.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
     PlanCatalogueModule,
     AuthModule,
     StorageModule,
+    DeviceBackupsModule,
     FileSharesModule,
     FileRequestsModule,
     WorkspacesModule,

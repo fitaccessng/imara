@@ -66,11 +66,31 @@ export function SmartFilesPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, nextCategory, tags }: { id: string; nextCategory?: Category; tags?: string[] }) =>
       apiRequest(`/files/${id}/organization`, { method: "PATCH", body: JSON.stringify({ ...(nextCategory && { category: nextCategory }), ...(tags && { tags }) }) }),
+    onMutate: async ({ id, nextCategory, tags }) => {
+      const queryKey = ["smart-library"] as const;
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<SmartFile[]>(queryKey);
+      let optimistic: SmartFile[] | undefined;
+      if (previous) {
+        optimistic = previous.map((file) => file.id === id
+            ? { ...file, ...(nextCategory ? { category: nextCategory } : {}), ...(tags ? { tags } : {}) }
+            : file);
+        queryClient.setQueryData<SmartFile[]>(queryKey, optimistic);
+      }
+      return { queryKey, previous, optimistic };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previous && queryClient.getQueryData(context.queryKey) === context.optimistic) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setNotice(error instanceof Error ? error.message : "The file could not be updated.");
+    },
     onSuccess: async (_result, variables) => {
-      await queryClient.invalidateQueries({ queryKey: ["smart-library"] });
       setNotice(variables.tags ? "Tags updated." : "Category updated.");
     },
-    onError: (error) => setNotice(error instanceof Error ? error.message : "The file could not be updated."),
+    onSettled: async (_result, _error, _variables, context) => {
+      await queryClient.invalidateQueries({ queryKey: context?.queryKey ?? ["smart-library"] });
+    },
   });
 
   const totalSize = files.reduce((total, file) => total + Number(file.sizeBytes), 0);

@@ -333,6 +333,7 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
     const failedFileIds: string[] = [];
     const failures: Array<{ backupItemId: string; code: 'INTEGRITY_CHECK_FAILED' | 'RESTORE_FAILED' }> = [];
     const cleanupWarnings: Array<{ backupItemId: string; code: 'TEMP_CLEANUP_FAILED' }> = [];
+    let occupiedRestoreNames: Set<string> | undefined;
     for (const item of items) {
       let tempDir: string | undefined;
       let failureCode: 'INTEGRITY_CHECK_FAILED' | 'RESTORE_FAILED' = 'RESTORE_FAILED';
@@ -355,7 +356,13 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
           failureCode = 'INTEGRITY_CHECK_FAILED';
           throw new ConflictException('A backed-up file failed its integrity check.');
         }
-        const reservation = await this.reserveRestoredName(userId, dto.destinationFolderId ?? null, item.name);
+        occupiedRestoreNames ??= await this.getOccupiedRestoreNames(userId, dto.destinationFolderId ?? null);
+        const reservation = await this.reserveRestoredName(
+          userId,
+          dto.destinationFolderId ?? null,
+          item.name,
+          occupiedRestoreNames,
+        );
         try {
           const restoredFile = await this.storage.upload(userId, {
             path: tempPath,
@@ -760,15 +767,74 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
       where: { backupId: id, status: PersonalBackupItemStatus.PENDING },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+    let sessionUserId: string | undefined;
+    const sourceFileIds = [...new Set(pending.map((item) => item.sourceFileId))];
+    let sourcesById = new Map<string, { id: string; objectKey: string; sizeBytes: bigint; contentHash: string | null }>();
+    let batchReadFailed = false;
+    if (pending.length) {
+      try {
+        sessionUserId = (await this.prisma.personalBackupSession.findUniqueOrThrow({
+          where: { id },
+          select: { userId: true },
+        })).userId;
+        const sources = await this.prisma.storedFile.findMany({
+          where: {
+            id: { in: sourceFileIds },
+            userId: sessionUserId,
+            workspaceId: null,
+            eventId: null,
+            deletedAt: null,
+            status: StoredFileStatus.READY,
+            encrypted: false,
+          },
+          select: { id: true, objectKey: true, sizeBytes: true, contentHash: true },
+        });
+        sourcesById = new Map(sources.map((source) => [source.id, source]));
+      } catch {
+        // Keep per-item failure handling if the batched lookup is unavailable.
+        batchReadFailed = true;
+      }
+    }
     for (const item of pending) {
       try {
-        await this.copySnapshotItem(id, token, item);
+        const userId = sessionUserId ?? (await this.prisma.personalBackupSession.findUniqueOrThrow({
+          where: { id },
+          select: { userId: true },
+        })).userId;
+        sessionUserId = userId;
+        const source = batchReadFailed
+          ? await this.findEligibleSourceFile(userId, item)
+          : sourcesById.get(item.sourceFileId);
+        if (!source || source.objectKey !== item.sourceObjectKey || source.sizeBytes !== item.sizeBytes) {
+          throw new ConflictException('Source file is no longer eligible.');
+        }
+        await this.copySnapshotItem(id, token, item, userId, source);
       } catch (error) {
         this.logger.warn(`Personal backup item ${item.id} failed (${error instanceof Error ? error.name : 'unknown error'}).`);
         await this.failItem(id, token, item.id, 'Source file changed, is unavailable, or could not be copied.');
       }
     }
     await this.finishSession(id, token);
+  }
+
+  private findEligibleSourceFile(
+    userId: string,
+    item: { sourceFileId: string; sourceObjectKey: string; sizeBytes: bigint },
+  ) {
+    return this.prisma.storedFile.findFirst({
+      where: {
+        id: item.sourceFileId,
+        userId,
+        workspaceId: null,
+        eventId: null,
+        deletedAt: null,
+        status: StoredFileStatus.READY,
+        encrypted: false,
+        objectKey: item.sourceObjectKey,
+        sizeBytes: item.sizeBytes,
+      },
+      select: { id: true, objectKey: true, sizeBytes: true, contentHash: true },
+    });
   }
 
   private async copySnapshotItem(
@@ -784,23 +850,9 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
       sizeBytes: bigint;
       objectKey: string | null;
     },
+    userId: string,
+    source: { id: string; objectKey: string; sizeBytes: bigint; contentHash: string | null },
   ): Promise<void> {
-    const source = await this.prisma.storedFile.findFirst({
-      where: {
-        id: item.sourceFileId,
-        userId: (await this.prisma.personalBackupSession.findUniqueOrThrow({ where: { id: backupId }, select: { userId: true } })).userId,
-        workspaceId: null,
-        eventId: null,
-        deletedAt: null,
-        status: StoredFileStatus.READY,
-        encrypted: false,
-        objectKey: item.sourceObjectKey,
-        sizeBytes: item.sizeBytes,
-      },
-      select: { id: true, objectKey: true, sizeBytes: true, contentHash: true },
-    });
-    if (!source) throw new ConflictException('Source file is no longer eligible.');
-
     const objectKey = item.objectKey ?? `personal-backups/${backupId}/${item.id}/${randomUUID()}`;
     const registered = await this.prisma.personalBackupItem.updateMany({
       where: { id: item.id, backupId, status: PersonalBackupItemStatus.PENDING },
@@ -853,7 +905,7 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
           data: { fileCount: { increment: 1 }, sizeBytes: { increment: item.sizeBytes }, reservedBytes: { decrement: item.sizeBytes } },
         });
         const quota = await tx.subscription.updateMany({
-          where: { userId: (await tx.personalBackupSession.findUniqueOrThrow({ where: { id: backupId }, select: { userId: true } })).userId, storageReservedBytes: { gte: item.sizeBytes } },
+          where: { userId, storageReservedBytes: { gte: item.sizeBytes } },
           data: { storageReservedBytes: { decrement: item.sizeBytes }, storageUsedBytes: { increment: item.sizeBytes } },
         });
         if (!quota.count) throw new Error('PERSONAL_BACKUP_RESERVATION_LOST');
@@ -1144,30 +1196,39 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
     return this.sessionResponse(session);
   }
 
-  private async reserveRestoredName(userId: string, folderId: string | null, original: string): Promise<{ id: string; name: string }> {
+  private async getOccupiedRestoreNames(userId: string, folderId: string | null): Promise<Set<string>> {
     const folderKey = folderId ?? 'root';
     await this.prisma.personalBackupRestoreReservation.deleteMany({
       where: { userId, expiresAt: { lte: new Date() } },
     });
-    const leaf = original.replace(/\\/g, '/').split('/').pop()?.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 255);
-    const safeName = leaf || 'restored-file';
-    const dot = safeName.lastIndexOf('.');
-    const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
-    const extension = dot > 0 ? safeName.slice(dot) : '';
     const [names, reservations] = await Promise.all([
       this.prisma.storedFile.findMany({
-      where: { userId, workspaceId: null, folderId, deletedAt: null },
-      select: { originalName: true },
+        where: { userId, workspaceId: null, folderId, deletedAt: null },
+        select: { originalName: true },
       }),
       this.prisma.personalBackupRestoreReservation.findMany({
         where: { userId, folderKey },
         select: { name: true },
       }),
     ]);
-    const occupied = new Set([
+    return new Set([
       ...names.map(({ originalName }) => originalName.toLocaleLowerCase()),
       ...reservations.map(({ name }) => name.toLocaleLowerCase()),
     ]);
+  }
+
+  private async reserveRestoredName(
+    userId: string,
+    folderId: string | null,
+    original: string,
+    occupied: Set<string>,
+  ): Promise<{ id: string; name: string }> {
+    const folderKey = folderId ?? 'root';
+    const leaf = original.replace(/\\/g, '/').split('/').pop()?.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 255);
+    const safeName = leaf || 'restored-file';
+    const dot = safeName.lastIndexOf('.');
+    const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
+    const extension = dot > 0 ? safeName.slice(dot) : '';
     for (let suffix = 1; suffix <= 10_000; suffix += 1) {
       const candidate = occupied.has(safeName.toLocaleLowerCase())
         ? `${stem.slice(0, Math.max(1, 255 - extension.length - String(suffix).length - 12))} (restored ${suffix})${extension}`
@@ -1183,6 +1244,7 @@ export class PersonalBackupService implements OnModuleInit, OnModuleDestroy {
           },
           select: { id: true, name: true },
         });
+        occupied.add(candidate.toLocaleLowerCase());
         return reservation;
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

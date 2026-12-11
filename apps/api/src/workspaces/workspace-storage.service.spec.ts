@@ -13,7 +13,7 @@ jest.mock('@nestjs/common', () => {
 });
 
 import { NotFoundException } from '@nestjs/common';
-import { WorkspaceRole } from '@prisma/client';
+import { StoredFileStatus, WorkspaceRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ObjectStorageService } from '../storage/object-storage.service';
 import { WorkspacesService } from './workspaces.service';
@@ -88,6 +88,47 @@ describe('workspace storage authorization', () => {
     });
 
     expect(fileFindMany).not.toHaveBeenCalled();
+  });
+
+  it('batches version reads for claimed stale workspace files', async () => {
+    const staleFiles = [
+      { id: 'stale-1', objectKey: 'workspace/stale-1', status: StoredFileStatus.UPLOADING },
+      { id: 'stale-2', objectKey: 'workspace/stale-2', status: StoredFileStatus.DELETING },
+    ];
+    const versions = jest.fn().mockResolvedValue([
+      { storedFileId: 'stale-1', objectKey: 'workspace/stale-1-version', sizeBytes: 3n },
+      { storedFileId: 'stale-2', objectKey: 'workspace/stale-2-version', sizeBytes: 4n },
+    ]);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const txFileFindFirst = jest.fn().mockResolvedValue({
+      id: 'stale-file',
+      sizeBytes: 10n,
+      quotaReserved: false,
+    });
+    const txWorkspaceUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const txFileDelete = jest.fn();
+    const cleanupService = new WorkspaceStorageService({
+      storedFile: {
+        findMany: jest.fn().mockResolvedValue(staleFiles),
+        updateMany,
+      },
+      storedFileVersion: { findMany: versions },
+      $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        storedFile: { findFirst: txFileFindFirst, delete: txFileDelete },
+        workspace: { updateMany: txWorkspaceUpdateMany },
+      })),
+    } as unknown as PrismaService, {
+      delete: jest.fn().mockResolvedValue(undefined),
+    } as unknown as ObjectStorageService, {} as WorkspacesService, {} as never, {} as never);
+
+    await (cleanupService as any).cleanExpiredReservations('workspace-id');
+
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(versions).toHaveBeenCalledTimes(1);
+    expect(versions).toHaveBeenCalledWith({
+      where: { storedFileId: { in: ['stale-1', 'stale-2'] } },
+      select: { storedFileId: true, objectKey: true, sizeBytes: true },
+    });
   });
 
   it('lists unindexed files only from folders where the member can download files', async () => {

@@ -9,40 +9,12 @@
   color: var(--chat-ink);
 }
 
-.workspace-chat-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 8px 2px 23px;
-}
-
-.workspace-chat-heading .eyebrow,
 .chat-sidebar .eyebrow,
 .chat-thread .eyebrow,
 .chat-file-picker .eyebrow {
   color: #81947c;
   font-size: 8px;
   letter-spacing: .19em;
-}
-
-.workspace-chat-heading h1 {
-  margin: 8px 0 7px;
-  color: #284b41;
-  font: 600 clamp(29px, 3vw, 39px)/1.12 var(--font-sans);
-  letter-spacing: -.035em;
-}
-
-.workspace-chat-heading h1 em {
-  color: #758b68;
-  font-weight: 400;
-}
-
-.workspace-chat-heading p {
-  margin: 0;
-  color: #78877c;
-  font-size: 12px;
-  line-height: 1.6;
 }
 
 .chat-live-indicator {
@@ -834,12 +806,6 @@
 }
 
 @media (max-width: 760px) {
-  .workspace-chat-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    padding-bottom: 15px;
-  }
-
   .workspace-chat-shell {
     min-height: calc(100vh - 235px);
     grid-template-columns: minmax(0, 1fr);

@@ -250,7 +250,7 @@ function EventPreview() {
   return (
     <div className="overflow-hidden rounded-2xl border border-[#E5EAF0] bg-white shadow-[0_25px_70px_rgba(16,43,70,0.12)]">
       <div className="relative h-[175px] overflow-hidden sm:h-[205px]">
-        <img src={photos.wedding} alt="Elegant outdoor wedding celebration" className="h-full w-full object-cover" />
+        <img src={photos.wedding} alt="Elegant outdoor wedding celebration" className="h-full w-full object-cover" loading="lazy" decoding="async" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#102B46]/80 via-[#102B46]/10 to-transparent" />
         <div className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1.5 text-[9px] font-bold text-[#168D34]">
           EVENT PREVIEW
@@ -308,7 +308,7 @@ function GalleryPreview() {
 
       <div className="grid grid-cols-2 gap-2 p-3 sm:gap-3 sm:p-4">
         <div className="relative col-span-2 h-[150px] overflow-hidden rounded-xl sm:h-[190px]">
-          <img src={photos.celebration} alt="Guests celebrating together" className="h-full w-full object-cover" />
+          <img src={photos.celebration} alt="Guests celebrating together" className="h-full w-full object-cover" loading="lazy" decoding="async" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
           <div className="absolute bottom-3 left-3 text-white">
             <p className="text-[9px] font-medium text-white/75">24 October, 2026</p>
@@ -316,10 +316,10 @@ function GalleryPreview() {
           </div>
         </div>
         <div className="h-[105px] overflow-hidden rounded-xl sm:h-[125px]">
-          <img src={photos.friends} alt="Friends enjoying a celebration" className="h-full w-full object-cover" />
+          <img src={photos.friends} alt="Friends enjoying a celebration" className="h-full w-full object-cover" loading="lazy" decoding="async" />
         </div>
         <div className="h-[105px] overflow-hidden rounded-xl sm:h-[125px]">
-          <img src={photos.dinner} alt="Beautiful event dinner setting" className="h-full w-full object-cover" />
+          <img src={photos.dinner} alt="Beautiful event dinner setting" className="h-full w-full object-cover" loading="lazy" decoding="async" />
         </div>
       </div>
 

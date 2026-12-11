@@ -241,6 +241,35 @@ describe('BachsPaymentService', () => {
     }));
   });
 
+  it('verifies a preselected reconciliation attempt against its selected user email', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({
+        checkout_id: 'chk_checkout123',
+        status: 'completed',
+        payment_status: 'succeeded',
+        amount: '3000.00',
+        currency: 'NGN',
+        charge: { status: 'succeeded' },
+        customer_details: { email: 'different@example.com' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+
+    await expect(service.verifySelectedCheckoutForAdmin({
+      id: 'attempt-id',
+      userId: 'user-id',
+      checkoutId: 'chk_checkout123',
+      plan: Plan.PRO,
+      amountMinor: 300_000n,
+      currency: 'NGN',
+      user: { email: 'person@example.com' },
+    })).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(paymentAttemptFindUnique).not.toHaveBeenCalled();
+    expect(userFindUnique).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
   it('reconciles a pending payment from the authenticated Bachs checkout-session API', async () => {
     const pendingAttempt = {
       id: 'attempt-id',

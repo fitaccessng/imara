@@ -423,17 +423,37 @@ export class WorkspaceStorageService {
       },
       select: { id: true, objectKey: true, status: true },
     });
+    const claimedCandidates = [];
     for (const candidate of stale) {
       const claimed = await this.prisma.storedFile.updateMany({
         where: { id: candidate.id, workspaceId, status: candidate.status, createdAt: { lt: cutoff } },
         data: { status: StoredFileStatus.DELETING },
       });
       if (!claimed.count) continue;
+      claimedCandidates.push(candidate);
+    }
+    if (!claimedCandidates.length) return;
+
+    let versionRows: Array<{ storedFileId: string; objectKey: string; sizeBytes: bigint }>;
+    try {
+      versionRows = await this.prisma.storedFileVersion.findMany({
+        where: { storedFileId: { in: claimedCandidates.map(({ id }) => id) } },
+        select: { storedFileId: true, objectKey: true, sizeBytes: true },
+      });
+    } catch {
+      // Rows remain in DELETING and can be retried by the next cleanup pass.
+      return;
+    }
+    const versionsByFile = new Map<string, typeof versionRows>();
+    for (const version of versionRows) {
+      const versions = versionsByFile.get(version.storedFileId) ?? [];
+      versions.push(version);
+      versionsByFile.set(version.storedFileId, versions);
+    }
+
+    for (const candidate of claimedCandidates) {
       try {
-        const versions = await this.prisma.storedFileVersion.findMany({
-          where: { storedFileId: candidate.id },
-          select: { objectKey: true, sizeBytes: true },
-        });
+        const versions = versionsByFile.get(candidate.id) ?? [];
         for (const version of versions) await this.objects.delete(version.objectKey);
         await this.objects.delete(candidate.objectKey);
         await this.prisma.$transaction(async (tx) => {

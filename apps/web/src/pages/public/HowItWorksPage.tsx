@@ -307,6 +307,7 @@ function EventVisual() {
           alt="Outdoor wedding celebration"
           className="h-full w-full object-cover"
           loading="lazy"
+          decoding="async"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#102B46]/85 via-[#102B46]/10 to-transparent" />
         <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1.5 text-[9px] font-bold text-[#168D34]">
@@ -381,6 +382,7 @@ function GuestJourneyVisual() {
             alt="Wedding celebration"
             className="h-full w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
           <div className="absolute bottom-3 left-3 text-white">
@@ -394,6 +396,7 @@ function GuestJourneyVisual() {
             alt="Guests celebrating together"
             className="h-full w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
         </div>
         <div className="h-[110px] overflow-hidden rounded-xl sm:h-[135px]">
@@ -402,6 +405,7 @@ function GuestJourneyVisual() {
             alt="Wedding dinner arrangement"
             className="h-full w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
         </div>
       </div>

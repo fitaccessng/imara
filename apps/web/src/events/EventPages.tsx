@@ -388,7 +388,7 @@ function EventMediaCard({
         {previewUrl && (isVideo
           ? <video src={previewUrl} controls preload="metadata" />
           : <button className="event-media-image-open" type="button" onClick={() => setImageExpanded(true)} aria-label={`View ${media.name}`}>
-              <img src={previewUrl} alt={media.name} loading="lazy" />
+              <img src={previewUrl} alt={media.name} loading="lazy" decoding="async" />
             </button>)}
       </div>
       <div className="event-media-meta">
@@ -404,7 +404,7 @@ function EventMediaCard({
       {imageExpanded && previewUrl && (
         <div className="event-image-lightbox" role="dialog" aria-modal="true" aria-label={media.name} onClick={() => setImageExpanded(false)}>
           <button className="event-image-lightbox-close" type="button" aria-label="Close image preview" onClick={() => setImageExpanded(false)}><X size={20} /></button>
-          <img src={previewUrl} alt={media.name} onClick={(click) => click.stopPropagation()} />
+          <img src={previewUrl} alt={media.name} decoding="async" onClick={(click) => click.stopPropagation()} />
           <span>{media.name}</span>
         </div>
       )}
@@ -1183,7 +1183,7 @@ export function CaptureEventPage() {
             <div className="capture-camera-preview">
               {capturedMedia.type === "video"
                 ? <video src={capturedMedia.url} controls autoPlay playsInline aria-label="Captured video preview" />
-                : <img src={capturedMedia.url} alt="Captured photo preview" />}
+                : <img src={capturedMedia.url} alt="Captured photo preview" decoding="async" />}
             </div>
             <header className="capture-camera-topbar capture-preview-topbar">
               <span className="capture-camera-top-spacer" />

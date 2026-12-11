@@ -133,6 +133,57 @@ describe('SignaturesService', () => {
     }));
   });
 
+  it('resets stale finalizations with one conditional batch update', async () => {
+    const staleFinalizations = [{ id: 'stale-1' }, { id: 'stale-2' }];
+    const findMany = jest.fn()
+      .mockResolvedValueOnce(staleFinalizations)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const updateMany = jest.fn().mockResolvedValue({ count: 2 });
+    const { service } = setup({
+      signatureRequest: { findFirst: jest.fn(), findMany, updateMany },
+    });
+
+    await expect(service.list(workspaceId, userId)).resolves.toEqual([]);
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['stale-1', 'stale-2'] },
+        workspaceId,
+        status: 'FINALIZING',
+      },
+      data: { status: 'PENDING' },
+    });
+  });
+
+  it('batch-claims stuck fully signed requests and finalizes each claimed document in order', async () => {
+    const stuck = [{ id: 'stuck-1' }, { id: 'stuck-2' }, { id: 'stuck-raced' }];
+    const findMany = jest.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce([]);
+    const updateManyAndReturn = jest.fn().mockResolvedValue([{ id: 'stuck-1' }, { id: 'stuck-2' }]);
+    const { service } = setup({
+      signatureRequest: { findFirst: jest.fn(), findMany, updateMany: jest.fn(), updateManyAndReturn },
+    });
+    const finalizeClaimed = jest.spyOn(service as any, 'finalizeClaimed').mockResolvedValue(undefined);
+
+    await expect(service.list(workspaceId, userId)).resolves.toEqual([]);
+
+    expect(updateManyAndReturn).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['stuck-1', 'stuck-2', 'stuck-raced'] },
+        workspaceId,
+        status: 'PENDING',
+        signers: { some: {}, every: { status: 'SIGNED' } },
+      },
+      data: { status: 'FINALIZING' },
+      select: { id: true },
+    });
+    expect(finalizeClaimed.mock.calls.map(([, id]) => id)).toEqual(['stuck-1', 'stuck-2']);
+  });
+
   it('records consent and a typed signature for an eligible signer', async () => {
     const { service, prisma, tx } = setup();
     const updatedRequest = {

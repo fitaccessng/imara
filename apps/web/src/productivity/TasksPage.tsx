@@ -16,6 +16,7 @@ import {
 import { PageShell } from "../pages/PageShell";
 import { apiRequest } from "../lib/api";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
+import { WorkspacePageHeading } from "../workspaces/WorkspacePageHeading";
 import type { WorkspaceMember } from "../workspaces/types";
 import { fileLabel, type ProductivityFile, type Task, type TaskStatus, type TaskUrgency } from "./types";
 import "./mobileCreateForms.css";
@@ -191,11 +192,29 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
 
   const remove = useMutation({
     mutationFn: (id: string) => apiRequest<void>(`${taskPath}/${id}`, { method: "DELETE" }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["productivity-tasks", scopeId ?? "personal"] });
+    onMutate: async (id) => {
+      const queryKey = ["productivity-tasks", scopeId ?? "personal"] as const;
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<Task[]>(queryKey);
+      let optimistic: Task[] | undefined;
+      if (previous) {
+        optimistic = previous.filter((task) => task.id !== id);
+        queryClient.setQueryData<Task[]>(queryKey, optimistic);
+      }
+      return { queryKey, previous, optimistic };
+    },
+    onError: (cause, _id, context) => {
+      if (context?.previous && queryClient.getQueryData(context.queryKey) === context.optimistic) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setError(cause instanceof Error ? cause.message : "The task could not be deleted.");
+    },
+    onSuccess: () => {
       setDraft(null);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : "The task could not be deleted."),
+    onSettled: async (_result, _error, _id, context) => {
+      await queryClient.invalidateQueries({ queryKey: context?.queryKey ?? ["productivity-tasks", scopeId ?? "personal"] });
+    },
   });
 
   function editTask(task: Task) {
@@ -215,6 +234,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (remove.isPending) return;
     if (!draft?.title.trim()) {
       setError("Add a task title.");
       return;
@@ -227,30 +247,17 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
       eyebrow={shared ? "BUSINESS WORKSPACE" : "PERSONAL SPACE"}
       title="IMARA Tasks"
       description="Turn documents and meeting follow-ups into assigned work with clear due dates."
+      showHeading={!shared}
     >
-      <main className="mx-auto max-w-[1160px] space-y-6 px-1 pb-12">
-        {/* Workspace Selector Bar */}
-        {shared && workspaces.length > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/70 bg-white/90 px-4 py-3 shadow-sm backdrop-blur-md">
-            <label className="flex flex-wrap items-center gap-3 text-sm font-medium text-slate-700">
-              <span>Active Workspace</span>
-              <select
-                value={workspace?.id ?? ""}
-                onChange={(event) => selectWorkspace(event.target.value)}
-                className="min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-sm font-semibold text-[#09294b] transition focus:border-[#09294b] focus:bg-white focus:outline-none"
-              >
-                {workspaces.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <span className="text-xs font-medium text-slate-500">
-              Scoped to {workspace?.name ?? "workspace"}
-            </span>
-          </div>
-        )}
+      <main className={`mx-auto max-w-[1160px] space-y-6 px-1 pb-12${shared ? " workspace-productivity-page" : ""}`}>
+        {shared && <WorkspacePageHeading
+          workspace={workspace}
+          workspaces={workspaces}
+          selectWorkspace={selectWorkspace}
+          eyebrow="BUSINESS · PRODUCTIVITY"
+          title="Workspace tasks"
+          subtitle="Turn documents and meeting follow-ups into assigned work with clear due dates."
+        />}
 
         {shared && workspacesQuery.isError ? (
           <div
@@ -479,6 +486,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                             <button
                               type="button"
                               aria-label={`Delete ${task.title}`}
+                              disabled={remove.isPending || save.isPending}
                               onClick={() => {
                                 if (window.confirm(`Delete “${task.title}”?`)) {
                                   remove.mutate(task.id);
@@ -756,7 +764,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                     </button>
                     <button
                       type="submit"
-                      disabled={save.isPending}
+                      disabled={save.isPending || remove.isPending}
                       className="min-h-11 flex-1 rounded-xl bg-[#20ad43] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1b9639] active:scale-[0.99] disabled:opacity-50"
                     >
                       {save.isPending ? "Saving…" : draft.id ? "Update task" : "Save task"}

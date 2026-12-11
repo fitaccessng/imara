@@ -6,6 +6,7 @@ import { apiRequest } from "../lib/api";
 import { buildPublicAppUrl } from "../lib/public-url";
 import { PageShell } from "../pages/PageShell";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
+import { WorkspacePageHeading } from "../workspaces/WorkspacePageHeading";
 import type { FormQuestion, FormQuestionType, FormResponse, WorkspaceForm } from "./types";
 
 type QuestionDraft = FormQuestion & { choicesText: string };
@@ -162,18 +163,23 @@ export function FormsPage() {
   }
 
   return (
-    <PageShell eyebrow="BUSINESS WORKSPACE" title="IMARA Forms" description="Build shareable forms and collect responses directly in the workspace.">
-      <main className="mx-auto max-w-[1100px] space-y-5 pb-10">
+    <PageShell eyebrow="BUSINESS WORKSPACE" title="IMARA Forms" description="Build shareable forms and collect responses directly in the workspace." showHeading={false}>
+      <main className="workspace-productivity-page mx-auto max-w-[1100px] space-y-5 pb-10">
+        <WorkspacePageHeading
+          workspace={workspace}
+          workspaces={workspaces}
+          selectWorkspace={selectWorkspace}
+          eyebrow="BUSINESS · PRODUCTIVITY"
+          title="Workspace forms"
+          subtitle="Build shareable forms and collect responses directly in the workspace."
+        />
         {workspacesQuery.isError ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">Workspaces could not be loaded. Try refreshing the page.</p>
           : !workspace ? <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Join a business workspace to create and manage forms.</p>
             : (
               <>
-                {workspaces.length > 1 && <label className="flex flex-wrap items-center gap-3 text-sm text-slate-600">Workspace
-                  <select value={workspace.id} onChange={(event) => selectWorkspace(event.target.value)} className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-slate-900">{workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-                </label>}
                 <section className={`grid gap-5 ${selectedForm && !draft ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,.85fr)]"}`}>
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-emerald-700">WORKSPACE FORMS</p><p className="mt-1 text-sm text-slate-500">{forms.length} forms</p></div><button type="button" onClick={() => { setSelectedForm(null); setDraft({ title: "", description: "", questions: [freshQuestion()] }); setMessage(""); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#102B46] px-4 text-sm font-semibold text-white"><FilePlus2 size={16} /> New form</button></div>
+                    <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-emerald-700">WORKSPACE FORMS</p><p className="mt-1 text-sm text-slate-500">{forms.length} forms</p></div><button type="button" onClick={() => { setSelectedForm(null); setDraft({ title: "", description: "", questions: [freshQuestion()] }); setMessage(""); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#16834A] px-4 text-sm font-semibold text-white"><FilePlus2 size={16} /> New form</button></div>
                     {formsQuery.isPending ? <p className="rounded-2xl bg-white p-6 text-sm text-slate-500">Loading forms…</p>
                       : formsQuery.isError ? <p role="alert" className="rounded-2xl bg-white p-6 text-sm text-red-700">{formsQuery.error.message}</p>
                         : forms.length ? forms.map((form) => <article key={form.id} className={`rounded-2xl border bg-white p-4 ${selectedForm?.id === form.id ? "border-emerald-500 shadow-sm" : "border-slate-200"}`}>

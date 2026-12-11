@@ -686,7 +686,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         }),
         tx.folder.findMany({
           where: { userId, workspaceId: null },
-          select: { id: true },
+          select: { id: true, updatedAt: true },
         }),
         tx.vaultMigrationUpload.findMany({
           where: { userId, migration: true, status: VaultMigrationUploadStatus.READY },
@@ -735,6 +735,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         }),
       ]);
       const encryptedFileIds = new Set(uploads.map((upload) => upload.fileId));
+      const sourceFolders = new Map(folders.map((folder) => [folder.id, folder]));
       if (incompleteFiles > 0
         || files.length !== uploads.length
         || files.some((file) => !uploads.some((upload) => upload.fileId === file.id))
@@ -806,10 +807,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         });
       }
       for (const encrypted of encryptedFolders) {
-        const sourceFolder = await tx.folder.findFirst({
-          where: { id: encrypted.folderId, userId, workspaceId: null },
-          select: { updatedAt: true },
-        });
+        const sourceFolder = sourceFolders.get(encrypted.folderId);
         if (!sourceFolder || sourceFolder.updatedAt.getTime() !== encrypted.sourceUpdatedAt.getTime()) {
           throw new ConflictException('A personal folder changed while its encrypted replacement was being prepared.');
         }
@@ -824,6 +822,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         });
         if (!updated.count) throw new ConflictException('A personal folder changed during vault cutover.');
       }
+      const backupSessionIds: string[] = [];
       for (const session of backupSessions) {
         const replacement = uploads.find((upload) => upload.fileId === session.storedFileId);
         if (!replacement) throw new ConflictException('A completed device backup has no encrypted file replacement.');
@@ -847,8 +846,13 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
             skipDuplicates: true,
           });
         }
-        await tx.deviceBackupUploadPart.deleteMany({ where: { sessionId: session.id } });
-        await tx.deviceBackupUploadArtifact.deleteMany({ where: { sessionId: session.id } });
+        backupSessionIds.push(session.id);
+      }
+      if (backupSessionIds.length) {
+        await Promise.all([
+          tx.deviceBackupUploadPart.deleteMany({ where: { sessionId: { in: backupSessionIds } } }),
+          tx.deviceBackupUploadArtifact.deleteMany({ where: { sessionId: { in: backupSessionIds } } }),
+        ]);
       }
       await tx.fileRequest.updateMany({
         where: { creatorUserId: userId, revokedAt: null },

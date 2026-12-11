@@ -144,13 +144,6 @@ describe('PersonalBackupService', () => {
 
   it('creates an independent, checksummed snapshot object', async () => {
     const { service, prisma, tx, objectMap } = makeService();
-    prisma.personalBackupSession.findUniqueOrThrow.mockResolvedValue({ userId });
-    prisma.storedFile.findFirst.mockResolvedValue({
-      id: itemId,
-      objectKey: 'source-key',
-      sizeBytes: BigInt(bytes.length),
-      contentHash: hash,
-    });
 
     await (service as any).copySnapshotItem(backupId, 'lease', {
       id: itemId,
@@ -161,6 +154,11 @@ describe('PersonalBackupService', () => {
       mimeType: 'image/jpeg',
       sizeBytes: BigInt(bytes.length),
       objectKey: null,
+    }, userId, {
+      id: itemId,
+      objectKey: 'source-key',
+      sizeBytes: BigInt(bytes.length),
+      contentHash: hash,
     });
 
     const objectKey = prisma.personalBackupItem.updateMany.mock.calls[0][0].data.objectKey;
@@ -450,6 +448,51 @@ describe('PersonalBackupService', () => {
     }));
   });
 
+  it('batches worker source reads and reuses the claimed session context', async () => {
+    const secondItemId = 'cab3d3f0-8427-4e8d-81ab-62680e88ec54';
+    const { service, prisma, objects } = makeService();
+    objects.get.mockImplementation(async (key: string) => ({
+      body: Readable.from([bytes]),
+    }));
+    prisma.personalBackupSession.updateMany.mockResolvedValue({ count: 1 });
+    prisma.personalBackupItem.findMany.mockResolvedValue([
+      {
+        id: itemId,
+        sourceFileId: itemId,
+        sourceObjectKey: 'source-key',
+        sourceContentHash: hash,
+        name: 'one.txt',
+        mimeType: 'text/plain',
+        sizeBytes: BigInt(bytes.length),
+        objectKey: null,
+      },
+      {
+        id: secondItemId,
+        sourceFileId: secondItemId,
+        sourceObjectKey: 'source-key-two',
+        sourceContentHash: hash,
+        name: 'two.txt',
+        mimeType: 'text/plain',
+        sizeBytes: BigInt(bytes.length),
+        objectKey: null,
+      },
+    ]);
+    prisma.storedFile.findMany.mockResolvedValue([
+      { id: itemId, objectKey: 'source-key', sizeBytes: BigInt(bytes.length), contentHash: hash },
+      { id: secondItemId, objectKey: 'source-key-two', sizeBytes: BigInt(bytes.length), contentHash: hash },
+    ]);
+    await (service as any).claimAndProcess(backupId);
+
+    expect(prisma.storedFile.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.storedFile.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: [itemId, secondItemId] }, userId }),
+    }));
+    expect(prisma.storedFile.findFirst).not.toHaveBeenCalled();
+    expect(prisma.personalBackupSession.findUniqueOrThrow).toHaveBeenCalledTimes(1);
+    expect(objects.get).toHaveBeenCalledWith('source-key');
+    expect(objects.get).toHaveBeenCalledWith('source-key-two');
+  });
+
   it('never restores over a name collision and verifies copied bytes', async () => {
     const { service, prisma, storage, objectMap } = makeService();
     objectMap.set('backup-object', bytes);
@@ -488,6 +531,32 @@ describe('PersonalBackupService', () => {
     await (service as any).notifyRestoreOutcome(userId, backupId, { fileIds: [itemId] }, result);
     expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.notification.upsert.mock.calls[1][0].where.sourceKey).toBe(sourceKey);
+  });
+
+  it('batches restore name reads while reserving distinct names for each selected item', async () => {
+    const secondItemId = 'cab3d3f0-8427-4e8d-81ab-62680e88ec54';
+    const { service, prisma, storage, objectMap } = makeService();
+    objectMap.set('backup-object-1', bytes);
+    objectMap.set('backup-object-2', bytes);
+    prisma.personalBackupSession.findFirst.mockResolvedValue({ id: backupId });
+    prisma.personalBackupItem.findMany.mockResolvedValue([
+      { id: itemId, objectKey: 'backup-object-1', name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: BigInt(bytes.length), contentHash: hash },
+      { id: secondItemId, objectKey: 'backup-object-2', name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: BigInt(bytes.length), contentHash: hash },
+    ]);
+    prisma.storedFile.findMany.mockResolvedValue([{ originalName: 'report.pdf' }]);
+    storage.upload.mockImplementation(async (_userId: string, file: { originalname: string }) => ({
+      originalName: file.originalname,
+    }));
+
+    const result = await service.restore(userId, backupId, { fileIds: [itemId, secondItemId] });
+
+    expect(result.files).toEqual([
+      { originalName: 'report (restored 1).pdf' },
+      { originalName: 'report (restored 2).pdf' },
+    ]);
+    expect(prisma.storedFile.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.personalBackupRestoreReservation.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.personalBackupRestoreReservation.create).toHaveBeenCalledTimes(2);
   });
 
   it('reports partial restore results by backup item without exposing storage errors', async () => {

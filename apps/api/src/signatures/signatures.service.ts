@@ -253,9 +253,13 @@ export class SignaturesService {
       select: { id: true },
       take: 10,
     });
-    for (const item of staleFinalizations) {
+    if (staleFinalizations.length) {
       await this.prisma.signatureRequest.updateMany({
-        where: { id: item.id, workspaceId, status: SignatureRequestStatus.FINALIZING },
+        where: {
+          id: { in: staleFinalizations.map((item) => item.id) },
+          workspaceId,
+          status: SignatureRequestStatus.FINALIZING,
+        },
         data: { status: SignatureRequestStatus.PENDING },
       });
     }
@@ -269,7 +273,28 @@ export class SignaturesService {
       select: { id: true },
       take: 10,
     });
-    for (const item of stuck) await this.tryFinalize(workspaceId, item.id, userId, {});
+    if (stuck.length) {
+      const claimed = await this.prisma.signatureRequest.updateManyAndReturn({
+        where: {
+          id: { in: stuck.map((item) => item.id) },
+          workspaceId,
+          status: SignatureRequestStatus.PENDING,
+          signers: {
+            some: {},
+            every: { status: SignatureSignerStatus.SIGNED },
+          },
+        },
+        data: { status: SignatureRequestStatus.FINALIZING },
+        select: { id: true },
+      });
+      const claimedIds = new Set(claimed.map(({ id }) => id));
+      // Keep document generation isolated and ordered per request; only the safe claim is batched.
+      for (const item of stuck) {
+        if (claimedIds.has(item.id)) {
+          await this.finalizeClaimed(workspaceId, item.id, userId, {});
+        }
+      }
+    }
     const requests = await this.prisma.signatureRequest.findMany({
       where: { workspaceId, ...participantFilter },
       orderBy: { createdAt: 'desc' },

@@ -22,10 +22,33 @@ export function NotificationsPage() {
     queryKey: ["platform-announcements"],
     queryFn: () => apiRequest<PlatformAnnouncement[]>("/announcements"),
   });
+  const announcementsKey = ["platform-announcements"] as const;
   const markRead = useMutation({
     mutationFn: (id: string) => apiRequest(`/announcements/${encodeURIComponent(id)}/read`, { method: "POST" }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["platform-announcements"] });
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: announcementsKey });
+      const previous = queryClient.getQueryData<PlatformAnnouncement[]>(announcementsKey);
+      const readAt = new Date().toISOString();
+      if (previous) {
+        queryClient.setQueryData<PlatformAnnouncement[]>(
+          announcementsKey,
+          previous.map((announcement) => announcement.id === id ? { ...announcement, readAt } : announcement),
+        );
+      }
+      return { previous, readAt };
+    },
+    onError: (_error, id, context) => {
+      const current = queryClient.getQueryData<PlatformAnnouncement[]>(announcementsKey);
+      const previous = context?.previous?.find((announcement) => announcement.id === id);
+      if (current && previous && context && current.some((announcement) => announcement.id === id && announcement.readAt === context.readAt)) {
+        queryClient.setQueryData<PlatformAnnouncement[]>(
+          announcementsKey,
+          current.map((announcement) => announcement.id === id ? { ...announcement, readAt: previous.readAt } : announcement),
+        );
+      }
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: announcementsKey });
     },
   });
   const announcements = query.data ?? [];

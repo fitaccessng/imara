@@ -555,7 +555,7 @@ function OfflinePreview({ file, online, onClose, onSaved }: { file: OfflineFile;
               onSaved={async () => undefined}
             />
               : editableTextFile(file) ? <textarea className="offline-text-editor" aria-label={`Edit ${file.name}`} spellCheck={fileExtension(file.name) === "md"} value={textContent} readOnly={!canEdit} onChange={(event) => { setTextContent(event.target.value); setDirty(event.target.value !== savedText); }} />
-                : isImage ? <img src={url} alt={file.name} />
+                : isImage ? <img src={url} alt={file.name} decoding="async" />
                   : isPdf ? <iframe src={url} title={file.name} />
                     : isAudio ? <audio controls src={url} />
                       : isVideo ? <video controls src={url} />

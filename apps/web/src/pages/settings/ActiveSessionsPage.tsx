@@ -21,22 +21,44 @@ export function ActiveSessionsPage() {
     queryKey: ["auth-sessions"],
     queryFn: () => apiRequest<{ sessions: AuthSession[] }>("/auth/sessions"),
   });
+  const sessionsKey = ["auth-sessions"] as const;
   const revokeSession = useMutation({
     mutationFn: (sessionId: string) => apiRequest<void>(
       `/auth/sessions/${encodeURIComponent(sessionId)}`,
       { method: "DELETE" },
     ),
-    onSuccess: async (_result, sessionId) => {
-      const session = sessionsQuery.data?.sessions.find((item) => item.id === sessionId);
+    onMutate: async (sessionId) => {
+      await queryClient.cancelQueries({ queryKey: sessionsKey });
+      const previous = queryClient.getQueryData<{ sessions: AuthSession[] }>(sessionsKey);
+      let optimistic: { sessions: AuthSession[] } | undefined;
+      if (previous) {
+        optimistic = {
+          ...previous,
+          sessions: previous.sessions.filter((item) => item.id !== sessionId),
+        };
+        queryClient.setQueryData(sessionsKey, optimistic);
+      }
+      return { previous, optimistic };
+    },
+    onError: (_error, _sessionId, context) => {
+      if (context?.previous && queryClient.getQueryData(sessionsKey) === context.optimistic) {
+        queryClient.setQueryData(sessionsKey, context.previous);
+      }
+    },
+    onSuccess: (_result, sessionId, context) => {
+      const session = context?.previous?.sessions.find((item) => item.id === sessionId);
       if (session?.current) {
         setUser(null);
         navigate("/login", {
           replace: true,
           state: { notice: "This device has been signed out." },
         });
-        return;
       }
-      await queryClient.invalidateQueries({ queryKey: ["auth-sessions"] });
+    },
+    onSettled: async (_result, _error, sessionId, context) => {
+      if (!context?.previous?.sessions.find((item) => item.id === sessionId)?.current) {
+        await queryClient.invalidateQueries({ queryKey: sessionsKey });
+      }
     },
   });
   const authenticationRequired = sessionsQuery.error instanceof ApiError

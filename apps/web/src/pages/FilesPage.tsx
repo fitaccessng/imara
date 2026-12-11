@@ -56,8 +56,9 @@ export function FilesPage() {
     setSearchParams(next);
   }
 
+  const contentsKey = ["storage-files", folderId ?? null] as const;
   const contentsQuery = useQuery({
-    queryKey: ["storage-files", folderId ?? null],
+    queryKey: contentsKey,
     queryFn: () => apiRequest<FolderContents>(`/files${folderId ? `?folderId=${encodeURIComponent(folderId)}` : ""}`),
   });
   const uploadPolicyQuery = useQuery({
@@ -140,11 +141,40 @@ export function FilesPage() {
         method: "PATCH",
         body: JSON.stringify({ isFavorite }),
       }),
+    onMutate: async ({ id, isFavorite }) => {
+      await queryClient.cancelQueries({ queryKey: contentsKey });
+      const previous = queryClient.getQueryData<FolderContents>(contentsKey);
+      const previousFile = previous?.files.find((file) => file.id === id);
+      if (previous) {
+        queryClient.setQueryData<FolderContents>(contentsKey, {
+          ...previous,
+          files: previous.files.map((file) => file.id === id ? { ...file, isFavorite } : file),
+        });
+      }
+      return { id, previousFile };
+    },
     onSuccess: async (result) => {
       notifyAction(result.isFavorite ? "File added to Favourites." : "File removed from Favourites.");
       await refreshLibrary();
     },
-    onError: (error) => {
+    onError: (error, variables, context) => {
+      if (context?.previousFile) {
+        queryClient.setQueryData<FolderContents>(contentsKey, (current) => {
+          if (!current) return current;
+          const currentFile = current.files.find((file) => file.id === context.id);
+          if (!currentFile || currentFile.isFavorite !== variables.isFavorite) return current;
+          return {
+          ...current,
+          files: current.files.map((file) => {
+            if (file.id !== context.id) return file;
+            const restored = { ...file };
+            if (context.previousFile?.isFavorite === undefined) delete restored.isFavorite;
+            else restored.isFavorite = context.previousFile.isFavorite;
+            return restored;
+          }),
+          };
+        });
+      }
       const message = error instanceof Error ? error.message : "Unable to update this favourite.";
       setActionError(message);
       notifyAction(message, "error");
@@ -156,11 +186,36 @@ export function FilesPage() {
         method: "PATCH",
         body: JSON.stringify({ isFavorite }),
       }),
+    onMutate: async ({ id, isFavorite }) => {
+      await queryClient.cancelQueries({ queryKey: contentsKey });
+      const previous = queryClient.getQueryData<FolderContents>(contentsKey);
+      const previousFolder = previous?.folders.find((folder) => folder.id === id);
+      if (previous) {
+        queryClient.setQueryData<FolderContents>(contentsKey, {
+          ...previous,
+          folders: previous.folders.map((folder) => folder.id === id ? { ...folder, isFavorite } : folder),
+        });
+      }
+      return { id, previousFolder };
+    },
     onSuccess: async (result) => {
       notifyAction(result.isFavorite ? "Folder added to Favourites." : "Folder removed from Favourites.");
       await refreshLibrary();
     },
-    onError: (error) => {
+    onError: (error, variables, context) => {
+      if (context?.previousFolder) {
+        queryClient.setQueryData<FolderContents>(contentsKey, (current) => {
+          if (!current) return current;
+          const currentFolder = current.folders.find((folder) => folder.id === context.id);
+          if (!currentFolder || currentFolder.isFavorite !== variables.isFavorite) return current;
+          return {
+            ...current,
+            folders: current.folders.map((folder) => folder.id === context.id
+              ? { ...folder, isFavorite: context.previousFolder?.isFavorite ?? folder.isFavorite }
+              : folder),
+          };
+        });
+      }
       const message = error instanceof Error ? error.message : "Unable to update this folder favourite.";
       setActionError(message);
       notifyAction(message, "error");

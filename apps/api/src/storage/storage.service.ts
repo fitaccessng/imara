@@ -378,17 +378,39 @@ export class StorageService {
       where: { userId, workspaceId: null, status: { in: [StoredFileStatus.UPLOADING, StoredFileStatus.DELETING] }, createdAt: { lt: cutoff } },
       select: { id: true, objectKey: true, sizeBytes: true, quotaReserved: true, status: true, eventId: true },
     });
+    const claimedCandidates = [];
     for (const candidate of stale) {
       const claimed = await this.prisma.storedFile.updateMany({
         where: { id: candidate.id, userId, workspaceId: null, status: { in: [StoredFileStatus.UPLOADING, StoredFileStatus.DELETING] }, createdAt: { lt: cutoff } },
         data: { status: StoredFileStatus.DELETING },
       });
       if (!claimed.count) continue;
+      claimedCandidates.push(candidate);
+    }
+    if (!claimedCandidates.length) return;
+
+    let versionRows: Array<{ storedFileId: string; objectKey: string; sizeBytes: bigint }>;
+    try {
+      versionRows = await this.prisma.storedFileVersion.findMany({
+        where: { storedFileId: { in: claimedCandidates.map(({ id }) => id) } },
+        select: { storedFileId: true, objectKey: true, sizeBytes: true },
+      });
+    } catch {
+      for (const candidate of claimedCandidates) {
+        this.logger.warn(`Unable to clean expired storage reservation ${candidate.id}`);
+      }
+      return;
+    }
+    const versionsByFile = new Map<string, typeof versionRows>();
+    for (const version of versionRows) {
+      const versions = versionsByFile.get(version.storedFileId) ?? [];
+      versions.push(version);
+      versionsByFile.set(version.storedFileId, versions);
+    }
+
+    for (const candidate of claimedCandidates) {
       try {
-        const versions = await this.prisma.storedFileVersion.findMany({
-          where: { storedFileId: candidate.id },
-          select: { objectKey: true, sizeBytes: true },
-        });
+        const versions = versionsByFile.get(candidate.id) ?? [];
         for (const version of versions) await this.objects.delete(version.objectKey);
         await this.objects.delete(candidate.objectKey);
         await this.prisma.$transaction(async (tx) => {
@@ -1432,8 +1454,18 @@ export class StorageService {
     await this.removeFileObject(userId, file);
   }
 
-  async permanentlyDeleteEventFile(userId: string, fileId: string): Promise<void> {
-    const file = await this.prisma.storedFile.findFirst({
+  async permanentlyDeleteEventFile(
+    userId: string,
+    fileId: string,
+    preloadedFile?: Prisma.StoredFileGetPayload<{}>,
+    preloadedVersions?: Array<{ objectKey: string; sizeBytes: bigint }>,
+  ): Promise<void> {
+    const preloadedMatches = preloadedFile
+      && preloadedFile.id === fileId
+      && preloadedFile.userId === userId
+      && preloadedFile.eventId !== null
+      && (preloadedFile.status === StoredFileStatus.READY || preloadedFile.status === StoredFileStatus.DELETING);
+    const file = preloadedMatches ? preloadedFile : await this.prisma.storedFile.findFirst({
       where: {
         id: fileId,
         userId,
@@ -1442,12 +1474,13 @@ export class StorageService {
       },
     });
     if (!file) throw new NotFoundException('Event file not found');
-    await this.removeFileObject(userId, file);
+    await this.removeFileObject(userId, file, preloadedVersions);
   }
 
   private async removeFileObject(
     userId: string,
     file: Prisma.StoredFileGetPayload<{}>,
+    preloadedVersions?: Array<{ objectKey: string; sizeBytes: bigint }>,
   ): Promise<void> {
     if (file.status === StoredFileStatus.READY) {
       const claimed = await this.prisma.storedFile.updateMany({
@@ -1461,7 +1494,7 @@ export class StorageService {
       });
       if (!claimed.count) throw new ConflictException('File deletion is already in progress');
     }
-    const versions = await this.prisma.storedFileVersion.findMany({
+    const versions = preloadedVersions ?? await this.prisma.storedFileVersion.findMany({
       where: { storedFileId: file.id },
       select: { objectKey: true, sizeBytes: true },
     });

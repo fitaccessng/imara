@@ -366,17 +366,23 @@ export class WorkspacesService {
     if (dto.initialPermissions?.length && dto.role === WorkspaceRole.ADMIN) {
       throw new BadRequestException('Initial folder permissions are only supported for managers and staff');
     }
-    const initialFolders = new Set<string>();
-    for (const grant of dto.initialPermissions ?? []) {
-      if (initialFolders.has(grant.folderId)) throw new BadRequestException('Only one initial permission rule per folder is supported');
-      initialFolders.add(grant.folderId);
-      if (grant.permissionKeys.some((key) => !/^[A-Za-z][A-Za-z0-9:_-]{0,79}$/.test(key))) {
-        throw new BadRequestException('Invalid initial folder permission key');
-      }
-      const folder = await this.prisma.folder.findFirst({
-        where: { id: grant.folderId, workspaceId }, select: { id: true },
+    const initialPermissions = dto.initialPermissions ?? [];
+    if (initialPermissions.length) {
+      const folderIds = [...new Set(initialPermissions.map(({ folderId }) => folderId))];
+      const folders = await this.prisma.folder.findMany({
+        where: { id: { in: folderIds }, workspaceId },
+        select: { id: true },
       });
-      if (!folder) throw new NotFoundException('Initial access folder not found');
+      const existingFolderIds = new Set(folders.map(({ id }) => id));
+      const initialFolders = new Set<string>();
+      for (const grant of initialPermissions) {
+        if (initialFolders.has(grant.folderId)) throw new BadRequestException('Only one initial permission rule per folder is supported');
+        initialFolders.add(grant.folderId);
+        if (grant.permissionKeys.some((key) => !/^[A-Za-z][A-Za-z0-9:_-]{0,79}$/.test(key))) {
+          throw new BadRequestException('Invalid initial folder permission key');
+        }
+        if (!existingFolderIds.has(grant.folderId)) throw new NotFoundException('Initial access folder not found');
+      }
     }
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email }, select: { id: true } });
@@ -571,20 +577,24 @@ export class WorkspacesService {
       const initialPermissions = Array.isArray(invitation.initialPermissions)
         ? invitation.initialPermissions as Array<{ folderId: string; permissionKeys: string[]; inherit: boolean }>
         : [];
-      for (const grant of initialPermissions) {
-        if (!grant || typeof grant.folderId !== 'string' || !Array.isArray(grant.permissionKeys)
-          || typeof grant.inherit !== 'boolean') continue;
-        const folder = await tx.folder.findFirst({
-          where: { id: grant.folderId, workspaceId: invitation.workspaceId }, select: { id: true },
+      const validGrants = initialPermissions.filter((grant) =>
+        grant && typeof grant.folderId === 'string' && Array.isArray(grant.permissionKeys)
+        && typeof grant.inherit === 'boolean');
+      if (validGrants.length) {
+        const folders = await tx.folder.findMany({
+          where: { id: { in: [...new Set(validGrants.map(({ folderId }) => folderId))] }, workspaceId: invitation.workspaceId },
+          select: { id: true },
         });
-        if (!folder) continue;
-        await tx.folderPermission.create({
-          data: {
-            workspaceId: invitation.workspaceId, folderId: folder.id, memberId: member.id, effect: FolderPermissionEffect.GRANT,
+        const existingFolderIds = new Set(folders.map(({ id }) => id));
+        const permissionData = validGrants
+          .filter((grant) => existingFolderIds.has(grant.folderId))
+          .map((grant) => ({
+            workspaceId: invitation.workspaceId, folderId: grant.folderId, memberId: member.id,
+            effect: FolderPermissionEffect.GRANT,
             permissionKeys: grant.permissionKeys.filter((key) => typeof key === 'string').slice(0, 50),
             inherit: grant.inherit, createdById: invitation.invitedById, updatedById: invitation.invitedById,
-          },
-        });
+          }));
+        if (permissionData.length) await tx.folderPermission.createMany({ data: permissionData });
       }
       const consumed = await tx.workspaceInvitation.updateMany({
         where: { id: invitation.id, status: InvitationStatus.PENDING, tokenHash },
@@ -975,18 +985,24 @@ export class WorkspacesService {
     }
     // Replace API payload uses folderId and is transactionally replaced as one set.
     await this.prisma.$transaction(async (tx) => {
-      for (const rule of rules) {
-        const folder = await tx.folder.findFirst({ where: { id: rule.folderId, workspaceId }, select: { id: true } });
-        if (!folder) throw new NotFoundException('Folder not found');
+      if (rules.length) {
+        const folderIds = [...new Set(rules.map(({ folderId }) => folderId))];
+        const folders = await tx.folder.findMany({
+          where: { id: { in: folderIds }, workspaceId },
+          select: { id: true },
+        });
+        const existingFolderIds = new Set(folders.map(({ id }) => id));
+        if (folderIds.some((folderId) => !existingFolderIds.has(folderId))) {
+          throw new NotFoundException('Folder not found');
+        }
       }
       await tx.folderPermission.deleteMany({ where: { workspaceId, memberId } });
-      for (const rule of rules) {
-        const folderId = rule.folderId;
-        await tx.folderPermission.create({
-          data: {
-            workspaceId, memberId, folderId, effect: rule.effect, inherit: rule.inherit,
+      if (rules.length) {
+        await tx.folderPermission.createMany({
+          data: rules.map((rule) => ({
+            workspaceId, memberId, folderId: rule.folderId, effect: rule.effect, inherit: rule.inherit,
             permissionKeys: [...new Set(rule.permissionKeys)], createdById: actorId, updatedById: actorId,
-          },
+          })),
         });
       }
       await tx.auditLog.create({

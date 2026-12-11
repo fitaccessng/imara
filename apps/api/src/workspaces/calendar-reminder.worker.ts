@@ -136,15 +136,31 @@ export class CalendarReminderWorker implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    const claimedRecipients = [];
     for (const recipient of recipients) {
       const claimed = await this.prisma.calendarReminderRecipient.updateMany({
         where: { id: recipient.id, [channel]: ChannelStatus.PENDING },
         data: { [channel]: ChannelStatus.SENDING, [CHANNEL_ATTEMPT_FIELD[channel]]: new Date() },
       });
       if (!claimed.count) continue;
+      claimedRecipients.push(recipient);
+    }
+
+    let currentEvents: Map<string, any>;
+    try {
+      currentEvents = await this.currentEventsForRecipients(claimedRecipients);
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 255) : 'Delivery validation failed';
+      for (const recipient of claimedRecipients) {
+        await this.setChannelStatus(recipient.id, channel, ChannelStatus.FAILED, message);
+        this.logger.warn(`Calendar reminder ${channel} validation failed for recipient ${recipient.id}`);
+      }
+      return;
+    }
+    for (const recipient of claimedRecipients) {
 
       try {
-        const event = await this.currentEventForRecipient(recipient);
+        const event = currentEvents.get(recipient.id);
         if (!event) {
           await this.setChannelStatus(recipient.id, channel, ChannelStatus.CANCELLED);
           continue;
@@ -167,38 +183,63 @@ export class CalendarReminderWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async currentEventForRecipient(recipient: any): Promise<any | null> {
-    const { dispatch, user } = recipient;
-    const current = await this.prisma.calendarReminderDispatch.findFirst({
+  private async currentEventsForRecipients(recipients: any[]): Promise<Map<string, any>> {
+    const currentEvents = new Map<string, any>();
+    if (!recipients.length) return currentEvents;
+
+    const dispatches = await this.prisma.calendarReminderDispatch.findMany({
       where: {
-        id: dispatch.id,
+        id: { in: [...new Set(recipients.map(({ dispatchId }) => dispatchId))] },
         status: { in: [DispatchStatus.PENDING, DispatchStatus.SENDING, DispatchStatus.FAILED] },
       },
       include: { event: { include: { taggedUsers: { select: { userId: true } } } } },
     });
-    if (!current) return null;
-    if (current.kind === DispatchKind.REMINDER) {
-      if (
-        current.event.reminderRevision !== current.revision ||
-        current.event.reminderAt?.getTime() !== current.scheduledFor.getTime()
-      ) return null;
-      if (!current.event.workspaceId) return user.id === current.event.createdById ? current.event : null;
-    } else if (
-      !current.event.workspaceId ||
-      user.id === current.event.createdById ||
-      !current.event.taggedUsers.some((tag: { userId: string }) => tag.userId === user.id)
-    ) {
-      return null;
-    }
-    const member = await this.prisma.workspaceMember.findFirst({
-      where: {
+
+    const dispatchById = new Map(dispatches.map((dispatch: any) => [dispatch.id, dispatch]));
+    const eligible: Array<{ recipientId: string; workspaceId: string; userId: string; event: any }> = [];
+    for (const recipient of recipients) {
+      const current = dispatchById.get(recipient.dispatchId) as any;
+      if (!current) continue;
+      const userId = recipient.user.id;
+      if (current.kind === DispatchKind.REMINDER) {
+        if (
+          current.event.reminderRevision !== current.revision
+          || current.event.reminderAt?.getTime() !== current.scheduledFor.getTime()
+        ) continue;
+        if (!current.event.workspaceId) {
+          if (userId === current.event.createdById) currentEvents.set(recipient.id, current.event);
+          continue;
+        }
+      } else if (
+        !current.event.workspaceId
+        || userId === current.event.createdById
+        || !current.event.taggedUsers.some((tag: { userId: string }) => tag.userId === userId)
+      ) {
+        continue;
+      }
+      eligible.push({
+        recipientId: recipient.id,
         workspaceId: current.event.workspaceId,
-        userId: user.id,
+        userId,
+        event: current.event,
+      });
+    }
+
+    if (!eligible.length) return currentEvents;
+    const members = await this.prisma.workspaceMember.findMany({
+      where: {
+        OR: eligible.map(({ workspaceId, userId }) => ({ workspaceId, userId })),
         status: WorkspaceMemberStatus.ACTIVE,
       },
-      select: { id: true },
+      select: { workspaceId: true, userId: true },
     });
-    return member ? current.event : null;
+    const activePairs = new Set(members.map(({ workspaceId, userId }) => `${workspaceId}:${userId}`));
+    for (const item of eligible) {
+      if (activePairs.has(`${item.workspaceId}:${item.userId}`)) {
+        currentEvents.set(item.recipientId, item.event);
+      }
+    }
+    return currentEvents;
   }
 
   private async deliverInApp(recipient: any): Promise<void> {

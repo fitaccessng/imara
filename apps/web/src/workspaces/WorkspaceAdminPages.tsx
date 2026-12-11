@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronDown,
   CircleAlert,
   Clock3,
   Folder,
@@ -41,52 +40,13 @@ import {
   type WorkspaceRole,
 } from "./types";
 import { useWorkspaceScope } from "./useWorkspaceScope";
+import { WorkspacePageHeading as WorkspaceHeader } from "./WorkspacePageHeading";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function PageLoading({ label = "Loading workspace…" }: { label?: string }) {
   return <div className="page-loading"><span className="loader" />{label}</div>;
-}
-
-function WorkspaceHeader({
-  workspace,
-  workspaces,
-  selectWorkspace,
-  eyebrow,
-  title,
-  subtitle,
-  action,
-}: {
-  workspace: Workspace;
-  workspaces: Workspace[];
-  selectWorkspace: (id: string) => void;
-  eyebrow: string;
-  title: string;
-  subtitle: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="page-heading workspace-page-heading">
-      <div>
-        <span className="eyebrow">{eyebrow}</span>
-        <h1>{title}<span className="heading-period">.</span></h1>
-        <p className="page-subtitle">{subtitle}</p>
-        {workspaces.length > 1 && (
-          <label className="workspace-select-label">
-            <span>Workspace</span>
-            <span className="workspace-select-wrap">
-              <select value={workspace.id} onChange={(event) => selectWorkspace(event.target.value)} aria-label="Select business workspace">
-                {workspaces.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-              </select>
-              <ChevronDown size={14} aria-hidden="true" />
-            </span>
-          </label>
-        )}
-      </div>
-      {action}
-    </div>
-  );
 }
 
 function WorkspaceLoadError({ error, retry }: { error: unknown; retry: () => void }) {

@@ -371,6 +371,26 @@ enum DeviceBackupUploadStatus {
   EXPIRED
 }
 
+enum DeviceBackupPlatform {
+  ANDROID
+  IOS
+}
+
+enum DeviceBackupAssetStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  FAILED
+}
+
+enum DeviceBackupAssetCategory {
+  PHOTO
+  VIDEO
+  DOCUMENT
+  AUDIO
+  OTHER
+}
+
 enum VaultStatus {
   DISABLED
   MIGRATING
@@ -403,6 +423,8 @@ model User {
   folders                        Folder[]
   files                          StoredFile[]
   deviceBackupUploads            DeviceBackupUploadSession[]
+  deviceBackupAssets             DeviceBackupAsset[]
+  deviceBackupSettings            DeviceBackupSettings?
   personalBackupSettings         PersonalBackupSettings?
   personalBackups                PersonalBackupSession[]
   personalBackupRestoreReservations PersonalBackupRestoreReservation[]
@@ -504,7 +526,7 @@ model PersonalDocumentResponse {
   submittedAt     DateTime         @default(now())
   document        PersonalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
-  @@index([documentId, submittedAt])
+  @@index([documentId, signedAt, submittedAt(sort: Desc)])
 }
 
 model PersonalNote {
@@ -823,6 +845,7 @@ model PaymentAttempt {
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
+  @@index([status, id])
 }
 
 model PlanCatalogue {
@@ -865,7 +888,7 @@ model Folder {
   @@index([userId, parentFolderId])
   @@index([userId, parentFolderId, name])
   @@index([userId, workspaceId, isFavorite])
-  @@index([workspaceId, parentFolderId])
+  @@index([workspaceId, parentFolderId, name, createdAt])
 }
 
 model StoredFile {
@@ -912,6 +935,7 @@ model StoredFile {
   workspaceMeetingRecordings WorkspaceMeeting[]
   workspaceFormUploads       WorkspaceFormUpload[]
   deviceBackupUpload         DeviceBackupUploadSession?
+  deviceBackupAssets         DeviceBackupAsset[]
   vaultMigrationUploads       VaultMigrationUpload[]     @relation("VaultMigrationSource")
   vaultUploadedAs             VaultMigrationUpload?      @relation("VaultUploadedFile")
   versions                   StoredFileVersion[]
@@ -984,7 +1008,7 @@ model PersonalBackupSession {
 
   @@unique([userId, scheduledFor])
   @@unique([userId, idempotencyKey])
-  @@index([userId, createdAt])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([status, leaseUntil, createdAt])
 }
 
@@ -1036,6 +1060,7 @@ model OnlyOfficeEditorSession {
   storedFile        StoredFile @relation(fields: [storedFileId], references: [id], onDelete: Cascade)
 
   @@index([storedFileId, expiresAt])
+  @@index([expiresAt])
 }
 
 model DeviceBackupUploadSession {
@@ -1087,6 +1112,40 @@ model DeviceBackupUploadArtifact {
   session   DeviceBackupUploadSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, createdAt])
+}
+
+model DeviceBackupSettings {
+  userId    String   @id @db.Uuid
+  paused    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DeviceBackupAsset {
+  id              String                   @id @default(uuid()) @db.Uuid
+  userId          String                   @db.Uuid
+  deviceId        String                   @db.VarChar(128)
+  platform        DeviceBackupPlatform
+  sourceAssetId   String                   @db.VarChar(255)
+  originalName    String                   @db.VarChar(255)
+  mimeType        String                   @db.VarChar(255)
+  sizeBytes       BigInt
+  sha256          String                   @db.Char(64)
+  category        DeviceBackupAssetCategory @default(OTHER)
+  metadata        Json?                    @db.JsonB
+  status          DeviceBackupAssetStatus  @default(PENDING)
+  progressPercent Int                      @default(0)
+  storedFileId    String?                  @db.Uuid
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  user            User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storedFile      StoredFile?              @relation(fields: [storedFileId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, deviceId, platform, sourceAssetId])
+  @@index([userId, status, updatedAt])
+  @@index([userId, createdAt])
+  @@index([storedFileId])
 }
 
 model PublicFileShare {
@@ -1412,6 +1471,7 @@ model SignatureRequest {
   signers           SignatureSigner[]
 
   @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, status, updatedAt])
   @@index([createdById, createdAt])
 }
 
@@ -1534,7 +1594,7 @@ model CalendarEvent {
   @@unique([workspaceId, workspaceMeetingId])
   @@index([createdById, workspaceId, startsAt])
   @@index([workspaceId, startsAt, endsAt])
-  @@index([reminderStatus, reminderAt])
+  @@index([reminderStatus, reminderAt, id])
 }
 
 model CalendarEventTag {
@@ -1564,6 +1624,7 @@ model CalendarReminderDispatch {
 
   @@unique([eventId, revision, kind])
   @@index([status, scheduledFor, updatedAt])
+  @@index([status, updatedAt])
 }
 
 model CalendarReminderRecipient {
@@ -1583,6 +1644,10 @@ model CalendarReminderRecipient {
   @@unique([dispatchId, userId])
   @@index([inAppStatus, updatedAt])
   @@index([emailStatus, updatedAt])
+  @@index([inAppStatus, createdAt, id])
+  @@index([emailStatus, createdAt, id])
+  @@index([inAppStatus, inAppAttemptAt])
+  @@index([emailStatus, emailAttemptAt])
 }
 
 model DevicePushToken {
@@ -1610,8 +1675,8 @@ model FileDelivery {
   sender      User       @relation("FileDeliverySender", fields: [senderId], references: [id], onDelete: Cascade)
   recipient   User       @relation("FileDeliveryRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
 
-  @@index([workspaceId, senderId, createdAt])
-  @@index([workspaceId, recipientId, createdAt])
+  @@index([workspaceId, senderId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([workspaceId, recipientId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([fileId])
 }
 
@@ -1673,6 +1738,7 @@ model AuditLog {
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, actorId, createdAt])
+  @@index([workspaceId, targetType, targetId, createdAt])
 }
 
 model PlatformAdminAuditLog {
@@ -1731,6 +1797,7 @@ model PlatformAnnouncementDelivery {
   @@index([userId, inAppReadAt, createdAt])
   @@index([userId, dismissedAt, createdAt])
   @@index([emailStatus, updatedAt])
+  @@index([emailStatus, createdAt, id])
 }
 
 model AdminEmailCampaign {
@@ -1762,6 +1829,7 @@ model AdminEmailCampaignDelivery {
   @@unique([campaignId, userId])
   @@index([status, updatedAt])
   @@index([campaignId, status])
+  @@index([status, createdAt, id])
 }
 
 model SupportTicket {
@@ -1779,6 +1847,7 @@ model SupportTicket {
   messages        SupportTicketMessage[]
 
   @@index([userId, createdAt])
+  @@index([userId, updatedAt, id])
   @@index([status, priority, updatedAt])
   @@index([assignedAdminId, status, updatedAt])
 }
@@ -1844,6 +1913,8 @@ model Reminder {
   @@index([workspaceId, dueAt, completedAt])
   @@index([assignedToId, nextDueAt, completedAt])
   @@index([createdById, createdAt])
+  @@index([workspaceId, completedAt, nextDueAt, createdAt(sort: Desc)])
+  @@index([completedAt, cancelledAt, nextDueAt, id])
 }
 
 model ReminderDelivery {
@@ -1861,6 +1932,9 @@ model ReminderDelivery {
 
   @@unique([reminderId, scheduledFor])
   @@index([status, updatedAt])
+  @@index([status, createdAt, id])
+  @@index([status, emailStatus, createdAt, id])
+  @@index([emailStatus, updatedAt])
 }
 
 model ApprovalTemplate {
@@ -1924,6 +1998,7 @@ model ApprovalRequest {
   @@index([workspaceId, status, createdAt])
   @@index([requesterId, status, createdAt])
   @@index([workspaceId, dueAt, status])
+  @@index([workspaceId, requesterId, createdAt])
 }
 
 model ApprovalRequestStep {

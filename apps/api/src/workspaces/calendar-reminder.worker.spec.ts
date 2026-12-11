@@ -20,6 +20,8 @@ describe('CalendarReminderWorker', () => {
   const eventFindMany = jest.fn();
   const notificationCreateMany = jest.fn();
   const recipientUpdate = jest.fn();
+  const recipientFindMany = jest.fn();
+  const recipientUpdateMany = jest.fn();
   const emailDelivery = jest.fn();
   const eventEmailDelivery = jest.fn();
   const transaction = {
@@ -32,7 +34,12 @@ describe('CalendarReminderWorker', () => {
   const prisma = {
     calendarEvent: { findMany: eventFindMany, updateMany: eventUpdateMany },
     calendarReminderDispatch: { findMany: dispatchFindMany, updateMany: dispatchUpdateMany },
-    calendarReminderRecipient: { update: recipientUpdate },
+    calendarReminderRecipient: {
+      findMany: recipientFindMany,
+      update: recipientUpdate,
+      updateMany: recipientUpdateMany,
+    },
+    workspaceMember: { findMany: memberFindMany },
     $transaction: jest.fn(async (callback: (client: typeof transaction) => unknown) => callback(transaction)),
   } as unknown as PrismaService;
   const worker = new CalendarReminderWorker(
@@ -51,6 +58,8 @@ describe('CalendarReminderWorker', () => {
     dispatchCreate.mockResolvedValue({});
     dispatchFindMany.mockResolvedValue([]);
     dispatchUpdateMany.mockResolvedValue({ count: 1 });
+    recipientFindMany.mockResolvedValue([]);
+    recipientUpdateMany.mockResolvedValue({ count: 1 });
     notificationCreateMany.mockResolvedValue({ count: 1 });
     recipientUpdate.mockResolvedValue({});
     emailDelivery.mockResolvedValue(undefined);
@@ -138,10 +147,64 @@ describe('CalendarReminderWorker', () => {
       }],
       skipDuplicates: true,
     });
+
     expect(recipientUpdate).toHaveBeenCalledWith({
       where: { id: 'recipient-id' },
       data: { inAppStatus: 'SENT', lastError: null },
     });
+  });
+
+  it('batch revalidates claimed recipients against their current dispatch and memberships', async () => {
+    const recipient = {
+      id: 'recipient-id',
+      dispatchId: 'dispatch-id',
+      userId: 'tagged-id',
+      user: { id: 'tagged-id', email: 'tagged@example.test' },
+      dispatch: { id: 'dispatch-id', kind: CalendarReminderDispatchKind.REMINDER },
+    };
+    const currentEvent = {
+      id: 'event-id',
+      createdById: 'owner-id',
+      workspaceId: 'workspace-id',
+      title: 'Review',
+      startsAt: scheduledFor,
+      endsAt: new Date(scheduledFor.getTime() + 60 * 60 * 1000),
+      reminderRevision: 3,
+      reminderAt: scheduledFor,
+      taggedUsers: [{ userId: 'tagged-id' }],
+    };
+    recipientFindMany.mockResolvedValue([recipient]);
+    dispatchFindMany.mockResolvedValue([{
+      id: 'dispatch-id',
+      kind: CalendarReminderDispatchKind.REMINDER,
+      revision: 3,
+      scheduledFor,
+      event: currentEvent,
+    }]);
+    memberFindMany.mockResolvedValue([{ workspaceId: 'workspace-id', userId: 'tagged-id' }]);
+
+    await (worker as any).deliverChannel('inAppStatus');
+
+    expect(recipientUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'recipient-id', inAppStatus: 'PENDING' },
+      data: { inAppStatus: 'SENDING', inAppAttemptAt: expect.any(Date) },
+    });
+    expect(dispatchFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        id: { in: ['dispatch-id'] },
+        status: { in: ['PENDING', 'SENDING', 'FAILED'] },
+      },
+    }));
+    expect(memberFindMany).toHaveBeenCalledWith({
+      where: {
+        OR: [{ workspaceId: 'workspace-id', userId: 'tagged-id' }],
+        status: WorkspaceMemberStatus.ACTIVE,
+      },
+      select: { workspaceId: true, userId: true },
+    });
+    expect(notificationCreateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ userId: 'tagged-id', workspaceId: 'workspace-id' })],
+    }));
   });
 
   it('creates an in-app shared-event notification independently of its reminder', async () => {

@@ -22,6 +22,8 @@ describe('workspace staff administration endpoints', () => {
   const folderFindMany = jest.fn();
   const folderFindFirst = jest.fn();
   const permissionUpsert = jest.fn();
+  const permissionDeleteMany = jest.fn();
+  const permissionCreateMany = jest.fn();
   const auditFindMany = jest.fn();
   const auditCreate = jest.fn();
   const memberUpdate = jest.fn();
@@ -31,7 +33,9 @@ describe('workspace staff administration endpoints', () => {
   const service = new WorkspacesService({
     workspaceMember: { findFirst: memberLookup, update: memberUpdate },
     folder: { findMany: folderFindMany, findFirst: folderFindFirst },
-    folderPermission: { upsert: permissionUpsert },
+    folderPermission: {
+      upsert: permissionUpsert, deleteMany: permissionDeleteMany, createMany: permissionCreateMany,
+    },
     workspace: { findUnique: workspaceFindUnique },
     auditLog: { findMany: auditFindMany },
     notification: { create: notificationCreate },
@@ -223,5 +227,42 @@ describe('workspace staff administration endpoints', () => {
       permissionKeys: ['downloadFiles'],
       inherit: true,
     })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('validates member permission folders in one query and bulk-creates rules in request order', async () => {
+    targetFindFirst.mockResolvedValue({
+      id: 'staff-member',
+      userId: 'staff-user',
+      role: WorkspaceRole.STAFF,
+      workspace: { ownerUserId: 'owner-a' },
+    });
+    const txFolderFindMany = jest.fn().mockResolvedValue([{ id: 'folder-b' }, { id: 'folder-a' }]);
+    const tx = {
+      folder: { findMany: txFolderFindMany },
+      folderPermission: { deleteMany: permissionDeleteMany, createMany: permissionCreateMany },
+      auditLog: { create: auditCreate },
+    };
+    transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
+    jest.spyOn(service as any, 'requireAdmin').mockResolvedValue(admin);
+    jest.spyOn(service as any, 'notifyMember').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'notifyWorkspaceOwner').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'getMemberPermissions').mockResolvedValue({ memberId: 'staff-member' });
+
+    await expect(service.replaceMemberPermissions('workspace-a', 'staff-member', 'owner-a', [
+      { folderId: 'folder-b', effect: 'GRANT', permissionKeys: ['uploadFile'], inherit: true },
+      { folderId: 'folder-a', effect: 'RESTRICT', permissionKeys: ['deleteFile'], inherit: false },
+    ])).resolves.toEqual({ memberId: 'staff-member' });
+
+    expect(txFolderFindMany).toHaveBeenCalledTimes(1);
+    expect(txFolderFindMany).toHaveBeenCalledWith({
+      where: { id: { in: ['folder-b', 'folder-a'] }, workspaceId: 'workspace-a' },
+      select: { id: true },
+    });
+    expect(permissionCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ folderId: 'folder-b', effect: 'GRANT', permissionKeys: ['uploadFile'] }),
+        expect.objectContaining({ folderId: 'folder-a', effect: 'RESTRICT', permissionKeys: ['deleteFile'] }),
+      ],
+    });
   });
 });

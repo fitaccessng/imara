@@ -17,11 +17,27 @@ import { PaymentReconciliationWorker } from './payment-reconciliation.worker';
 describe('PaymentReconciliationWorker', () => {
   it('automatically verifies pending checkouts and continues after an individual provider failure', async () => {
     const attempts = [
-      { id: 'attempt-a', checkoutId: 'chk_checkoutA' },
-      { id: 'attempt-b', checkoutId: 'chk_checkoutB' },
+      {
+        id: 'attempt-a',
+        userId: 'user-id',
+        checkoutId: 'chk_checkoutA',
+        plan: 'PRO',
+        amountMinor: 1000n,
+        currency: 'NGN',
+        user: { email: 'user@example.test' },
+      },
+      {
+        id: 'attempt-b',
+        userId: 'user-id',
+        checkoutId: 'chk_checkoutB',
+        plan: 'PRO',
+        amountMinor: 1000n,
+        currency: 'NGN',
+        user: { email: 'user@example.test' },
+      },
     ];
     const findMany = jest.fn().mockResolvedValue(attempts);
-    const verifyCheckoutForAdmin = jest.fn()
+    const verifySelectedCheckoutForAdmin = jest.fn()
       .mockRejectedValueOnce(new Error('provider unavailable'))
       .mockResolvedValueOnce({
         checkoutId: 'chk_checkoutB',
@@ -32,7 +48,7 @@ describe('PaymentReconciliationWorker', () => {
       });
     const worker = new PaymentReconciliationWorker(
       { paymentAttempt: { findMany } } as unknown as PrismaService,
-      { verifyCheckoutForAdmin } as unknown as BachsPaymentService,
+      { verifySelectedCheckoutForAdmin } as unknown as BachsPaymentService,
     );
 
     await worker.processPending();
@@ -41,10 +57,18 @@ describe('PaymentReconciliationWorker', () => {
       where: { status: PaymentAttemptStatus.PENDING, checkoutId: { not: null } },
       orderBy: { id: 'asc' },
       take: 25,
-      select: { id: true, checkoutId: true },
+      select: {
+        id: true,
+        userId: true,
+        checkoutId: true,
+        plan: true,
+        amountMinor: true,
+        currency: true,
+        user: { select: { email: true } },
+      },
     });
-    expect(verifyCheckoutForAdmin).toHaveBeenNthCalledWith(1, 'chk_checkoutA');
-    expect(verifyCheckoutForAdmin).toHaveBeenNthCalledWith(2, 'chk_checkoutB');
+    expect(verifySelectedCheckoutForAdmin).toHaveBeenNthCalledWith(1, attempts[0]);
+    expect(verifySelectedCheckoutForAdmin).toHaveBeenNthCalledWith(2, attempts[1]);
   });
 
   it('avoids overlapping reconciliation batches', async () => {

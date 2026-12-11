@@ -1,10 +1,63 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ApprovalRequestStatus, PlatformAnnouncementEmailStatus, ReminderDeliveryStatus, ReminderRecurrence } from '@prisma/client';
+import {
+  ApprovalRequestStatus,
+  PlatformAnnouncementEmailStatus,
+  Prisma,
+  ReminderDeliveryStatus,
+  ReminderRecurrence,
+  SignatureRequestStatus,
+  SignatureSignerStatus,
+} from '@prisma/client';
 import { MailerService } from '../auth/mailer.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const BATCH_SIZE = 25;
 const STALE_DELIVERY_MS = 15 * 60 * 1000;
+const OPEN_APPROVAL_STATUSES = [
+  ApprovalRequestStatus.IN_PROGRESS,
+  ApprovalRequestStatus.CHANGES_REQUESTED,
+];
+
+type ReminderLinkState = {
+  approvalRequestId: string | null;
+  signatureSignerId: string | null;
+};
+
+function eligibleReminderLinks(reminder: ReminderLinkState): Prisma.ReminderWhereInput {
+  return {
+    ...(reminder.approvalRequestId
+      ? { approvalRequest: { is: { status: { in: OPEN_APPROVAL_STATUSES } } } }
+      : {}),
+    ...(reminder.signatureSignerId
+      ? {
+        signatureSigner: {
+          is: {
+            status: SignatureSignerStatus.PENDING,
+            request: { is: { status: SignatureRequestStatus.PENDING } },
+          },
+        },
+      }
+      : {}),
+  };
+}
+
+function invalidReminderLinks(reminder: ReminderLinkState): Prisma.ReminderWhereInput[] {
+  return [
+    ...(reminder.approvalRequestId
+      ? [{ approvalRequest: { isNot: { status: { in: OPEN_APPROVAL_STATUSES } } } }]
+      : []),
+    ...(reminder.signatureSignerId
+      ? [{
+        signatureSigner: {
+          isNot: {
+            status: SignatureSignerStatus.PENDING,
+            request: { is: { status: SignatureRequestStatus.PENDING } },
+          },
+        },
+      }]
+      : []),
+  ];
+}
 
 function nextOccurrence(date: Date, recurrence: ReminderRecurrence, from: Date): Date | null {
   if (recurrence === ReminderRecurrence.ONCE) return null;
@@ -87,44 +140,32 @@ export class ReminderDeliveryWorker implements OnModuleInit, OnModuleDestroy {
       if (!scheduledFor) continue;
       const nextDueAt = nextOccurrence(scheduledFor, reminder.recurrence, now);
       await this.prisma.$transaction(async (tx) => {
-        if (reminder.approvalRequestId) {
-          const approval = await tx.approvalRequest.findUnique({
-            where: { id: reminder.approvalRequestId },
-            select: { status: true },
-          });
-          if (!approval || (
-            approval.status !== ApprovalRequestStatus.IN_PROGRESS
-            && approval.status !== ApprovalRequestStatus.CHANGES_REQUESTED
-          )) {
-            await tx.reminder.updateMany({
-              where: { id: reminder.id, nextDueAt: scheduledFor },
-              data: { nextDueAt: null, cancelledAt: new Date() },
-            });
-            return;
-          }
-        }
-        if (reminder.signatureSignerId) {
-          const signer = await tx.signatureSigner.findFirst({
-            where: {
-              id: reminder.signatureSignerId,
-              status: 'PENDING',
-              request: { status: 'PENDING' },
-            },
-            select: { id: true },
-          });
-          if (!signer) {
-            await tx.reminder.updateMany({
-              where: { id: reminder.id, nextDueAt: scheduledFor },
-              data: { nextDueAt: null, cancelledAt: new Date() },
-            });
-            return;
-          }
-        }
         const claimed = await tx.reminder.updateMany({
-          where: { id: reminder.id, nextDueAt: scheduledFor, completedAt: null, cancelledAt: null },
+          where: {
+            id: reminder.id,
+            nextDueAt: scheduledFor,
+            completedAt: null,
+            cancelledAt: null,
+            ...eligibleReminderLinks(reminder),
+          },
           data: { nextDueAt },
         });
-        if (!claimed.count) return;
+        if (!claimed.count) {
+          const invalidLinks = invalidReminderLinks(reminder);
+          if (invalidLinks.length) {
+            await tx.reminder.updateMany({
+              where: {
+                id: reminder.id,
+                nextDueAt: scheduledFor,
+                completedAt: null,
+                cancelledAt: null,
+                OR: invalidLinks,
+              },
+              data: { nextDueAt: null, cancelledAt: new Date() },
+            });
+          }
+          return;
+        }
         await tx.reminderDelivery.createMany({
           data: [{
             reminderId: reminder.id,
@@ -156,38 +197,34 @@ export class ReminderDeliveryWorker implements OnModuleInit, OnModuleDestroy {
 
       try {
         await this.prisma.$transaction(async (tx) => {
-          const approvalOpen = delivery.reminder.approvalRequestId
-            ? await tx.approvalRequest.findFirst({
+          const eligible = await tx.reminderDelivery.updateMany({
+            where: {
+              id: delivery.id,
+              status: ReminderDeliveryStatus.SENDING,
+              reminder: { is: eligibleReminderLinks(delivery.reminder) },
+            },
+            data: { status: ReminderDeliveryStatus.SENDING },
+          });
+          if (!eligible.count) {
+            const invalidLinks = invalidReminderLinks(delivery.reminder);
+            if (!invalidLinks.length) return;
+            const cancelled = await tx.reminderDelivery.updateMany({
               where: {
-                id: delivery.reminder.approvalRequestId,
-                status: { in: [ApprovalRequestStatus.IN_PROGRESS, ApprovalRequestStatus.CHANGES_REQUESTED] },
+                id: delivery.id,
+                status: ReminderDeliveryStatus.SENDING,
+                reminder: { is: { OR: invalidLinks } },
               },
-              select: { id: true },
-            })
-            : true;
-          const signerPending = delivery.reminder.signatureSignerId
-            ? await tx.signatureSigner.findFirst({
-              where: {
-                id: delivery.reminder.signatureSignerId,
-                status: 'PENDING',
-                request: { status: 'PENDING' },
-              },
-              select: { id: true },
-            })
-            : true;
-          if (!approvalOpen || !signerPending) {
-            await tx.reminder.updateMany({
-              where: { id: delivery.reminderId },
-              data: { nextDueAt: null, cancelledAt: new Date() },
-            });
-            await tx.reminderDelivery.update({
-              where: { id: delivery.id },
               data: {
                 status: ReminderDeliveryStatus.SENT,
                 emailStatus: PlatformAnnouncementEmailStatus.NOT_REQUESTED,
                 sentAt: new Date(),
                 lastError: null,
               },
+            });
+            if (!cancelled.count) return;
+            await tx.reminder.updateMany({
+              where: { id: delivery.reminderId },
+              data: { nextDueAt: null, cancelledAt: new Date() },
             });
             return;
           }

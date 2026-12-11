@@ -75,7 +75,7 @@ export function SharedFilePreviewPage() {
             </header>
             {fileQuery.isPending ? <div className="public-share-state"><LoaderCircle className="file-viewer-spinner" size={22} />Loading preview…</div>
               : fileQuery.isError ? <div className="public-share-state"><h2>Preview unavailable</h2><p>The link is valid, but this document could not be loaded. Try downloading it.</p></div>
-                : objectUrl && file.mimeType.startsWith("image/") ? <div className="public-share-media"><img src={objectUrl} alt={file.name} /></div>
+                : objectUrl && file.mimeType.startsWith("image/") ? <div className="public-share-media"><img src={objectUrl} alt={file.name} decoding="async" /></div>
                   : objectUrl && file.mimeType.startsWith("video/") ? <div className="public-share-media"><video controls src={objectUrl}>{file.name}</video></div>
                     : objectUrl && file.mimeType.startsWith("audio/") ? <div className="public-share-media"><audio controls src={objectUrl}>{file.name}</audio></div>
                       : objectUrl && blob && officeFile ? <OfficePreviewEditor file={file} blob={blob} saveUrl="" canEdit={false} onDirtyChange={() => undefined} onSaved={async () => undefined} />

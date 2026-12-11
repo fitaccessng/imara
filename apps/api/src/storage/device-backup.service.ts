@@ -548,9 +548,30 @@ export class DeviceBackupService {
     for (const session of expired) {
       try {
         await this.expireSession(session);
-        await this.removeExpiredArtifacts(session);
       } catch {
-        this.logger.warn(`Could not clean expired device-backup upload ${session.id}; it will be retried.`);
+        this.logger.warn(`Could not expire device-backup upload ${session.id}; it will be retried.`);
+      }
+    }
+    if (expired.length) {
+      const expiredArtifacts = await this.prisma.deviceBackupUploadSession.findMany({
+        where: {
+          id: { in: expired.map(({ id }) => id) },
+          status: DeviceBackupUploadStatus.EXPIRED,
+          OR: [{ artifactsCleanedAt: null }, { artifacts: { some: {} } }],
+        },
+        select: {
+          id: true,
+          objectKey: true,
+          parts: { select: { objectKey: true } },
+          artifacts: { select: { objectKey: true } },
+        },
+      });
+      for (const session of expiredArtifacts) {
+        try {
+          await this.removeExpiredArtifacts(session, session);
+        } catch {
+          this.logger.warn(`Could not clean expired device-backup upload ${session.id}; it will be retried.`);
+        }
       }
     }
     const cleanupPending = await this.prisma.deviceBackupUploadSession.findMany({
@@ -567,13 +588,17 @@ export class DeviceBackupService {
         ],
       },
       take: CLEANUP_BATCH_SIZE,
+      include: {
+        parts: { select: { objectKey: true } },
+        artifacts: { select: { objectKey: true } },
+      },
     });
     for (const session of cleanupPending) {
       try {
         if (session.status === DeviceBackupUploadStatus.EXPIRED) {
-          await this.removeExpiredArtifacts(session);
+          await this.removeExpiredArtifacts(session, session);
         } else {
-          await this.removePartsBestEffort(session);
+          await this.removePartsBestEffort(session, true, session);
         }
       } catch {
         this.logger.warn(`Could not clean device-backup artifacts for session ${session.id}.`);
@@ -606,8 +631,16 @@ export class DeviceBackupService {
     });
   }
 
-  private async removeExpiredArtifacts(session: { id: string; objectKey: string }): Promise<void> {
-    const stillExpired = await this.prisma.deviceBackupUploadSession.findFirst({
+  private async removeExpiredArtifacts(
+    session: { id: string; objectKey: string },
+    preloaded?: {
+      id: string;
+      objectKey: string;
+      parts: Array<{ objectKey: string }>;
+      artifacts: Array<{ objectKey: string }>;
+    },
+  ): Promise<void> {
+    const stillExpired = preloaded ?? await this.prisma.deviceBackupUploadSession.findFirst({
       where: {
         id: session.id,
         status: DeviceBackupUploadStatus.EXPIRED,
@@ -616,23 +649,31 @@ export class DeviceBackupService {
       select: { id: true, objectKey: true },
     });
     if (!stillExpired) return;
-    await this.removePartsBestEffort(session, false);
-    await this.objects.delete(session.objectKey);
+    await this.removePartsBestEffort(session, false, preloaded);
+    await this.objects.delete(stillExpired.objectKey);
     await this.prisma.deviceBackupUploadSession.updateMany({
       where: { id: session.id, status: DeviceBackupUploadStatus.EXPIRED, artifactsCleanedAt: null },
       data: { artifactsCleanedAt: new Date() },
     });
   }
 
-  private async removePartsBestEffort(session: { id: string }, markCleaned = true): Promise<void> {
-    const parts = await this.prisma.deviceBackupUploadPart.findMany({
-      where: { sessionId: session.id },
-      select: { objectKey: true },
-    });
-    const artifacts = await this.prisma.deviceBackupUploadArtifact.findMany({
-      where: { sessionId: session.id },
-      select: { objectKey: true },
-    });
+  private async removePartsBestEffort(
+    session: { id: string },
+    markCleaned = true,
+    preloaded?: { parts: Array<{ objectKey: string }>; artifacts: Array<{ objectKey: string }> },
+  ): Promise<void> {
+    const [parts, artifacts] = preloaded
+      ? [preloaded.parts, preloaded.artifacts]
+      : await Promise.all([
+        this.prisma.deviceBackupUploadPart.findMany({
+          where: { sessionId: session.id },
+          select: { objectKey: true },
+        }),
+        this.prisma.deviceBackupUploadArtifact.findMany({
+          where: { sessionId: session.id },
+          select: { objectKey: true },
+        }),
+      ]);
     for (const objectKey of new Set([
       ...parts.map((part) => part.objectKey),
       ...artifacts.map((artifact) => artifact.objectKey),

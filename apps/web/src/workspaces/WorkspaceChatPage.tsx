@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { apiRequest, downloadFile } from "../lib/api";
 import type { WorkspaceFile } from "./types";
 import { useWorkspaceScope } from "./useWorkspaceScope";
+import { WorkspacePageHeading } from "./WorkspacePageHeading";
 import "./workspace-chat.css";
 
 type ChatMember = { id: string; displayName: string; role: string };
@@ -52,7 +53,7 @@ function isSameDay(first: string, second: string) {
 }
 
 export function WorkspaceChatPage() {
-  const { workspacesQuery, workspace } = useWorkspaceScope();
+  const { workspacesQuery, workspaces, workspace, selectWorkspace } = useWorkspaceScope();
   const workspaceId = workspace?.id;
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState("");
@@ -234,14 +235,15 @@ export function WorkspaceChatPage() {
 
   return (
     <section className="workspace-chat-page">
-      <header className="workspace-chat-heading">
-        <div>
-          <span className="eyebrow">{workspace.name.toUpperCase()} · TEAM COMMUNICATION</span>
-          <h1>Conversations, <em>in context.</em></h1>
-          <p>Keep decisions, questions, and the files they refer to in one shared place.</p>
-        </div>
-        <div className="chat-live-indicator"><span /> Updates every few seconds</div>
-      </header>
+      <WorkspacePageHeading
+        workspace={workspace}
+        workspaces={workspaces}
+        selectWorkspace={selectWorkspace}
+        eyebrow="BUSINESS · TEAM COMMUNICATION"
+        title="Workspace conversations"
+        subtitle="Keep decisions, questions, and the files they refer to in one shared place."
+        action={<div className="chat-live-indicator"><span /> Updates every few seconds</div>}
+      />
 
       <div className="workspace-chat-shell">
         <aside className="chat-sidebar">

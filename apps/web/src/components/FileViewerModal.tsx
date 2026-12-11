@@ -315,7 +315,7 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
               }}
             />
               : editableText ? <textarea className="file-text-editor" aria-label={`Edit ${file.name}`} spellCheck={file.name.toLowerCase().endsWith(".md")} value={text} onChange={(event) => setText(event.target.value)} />
-              : objectUrl && image ? <div className="file-image-preview"><img src={objectUrl} alt={file.name} /></div>
+              : objectUrl && image ? <div className="file-image-preview"><img src={objectUrl} alt={file.name} decoding="async" /></div>
                 : objectUrl && pdf ? <iframe className="file-pdf-preview" src={objectUrl} title={file.name} />
                   : objectUrl && audio ? <div className="file-media-preview"><audio controls src={objectUrl}>Your browser cannot play this audio.</audio></div>
                     : objectUrl && video ? <div className="file-media-preview"><video controls src={objectUrl}>Your browser cannot play this video.</video></div>

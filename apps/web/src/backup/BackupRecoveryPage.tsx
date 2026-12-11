@@ -220,6 +220,7 @@ export function BackupRecoveryPage() {
   const dashboardQuery = useQuery({
     queryKey: ["personal-backup-dashboard"],
     queryFn: () => apiRequest<BackupDashboard>("/files/backups/dashboard"),
+    staleTime: 60_000,
     refetchInterval: (query) => query.state.data?.summary.status === "running" ? 3_000 : false,
   });
   const historyQuery = useQuery({
@@ -1002,7 +1003,7 @@ export function BackupRecoveryPage() {
             </div>
             <div className="backup-preview-canvas">
               {previewContent.mimeType.startsWith("image/")
-                ? <img src={previewContent.url} alt={previewContent.name} />
+                ? <img src={previewContent.url} alt={previewContent.name} decoding="async" />
                 : previewContent.mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   ? <DocxPagePreview blob={previewContent.blob} />
                   : <iframe title={`Preview of ${previewContent.name}`} src={previewContent.url} referrerPolicy="no-referrer" />}

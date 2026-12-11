@@ -8,6 +8,7 @@ type PageShellProps = {
   title: string;
   description?: string;
   eyebrow?: string;
+  showHeading?: boolean;
   children?: ReactNode;
 };
 
@@ -21,7 +22,7 @@ const publicLinks = [
 
 const appPath = /^\/(dashboard|files|folders|workspace|settings|scanner|shares|billing|admin|search|recent|starred|trash|notifications|offline-files|document-tools|notes|tasks|meetings)(\/|$)/;
 
-export function PageShell({ title, description, eyebrow = "IMARA", children }: PageShellProps) {
+export function PageShell({ title, description, eyebrow = "IMARA", showHeading = true, children }: PageShellProps) {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const isAppPage = appPath.test(pathname);
@@ -55,11 +56,13 @@ export function PageShell({ title, description, eyebrow = "IMARA", children }: P
         </header>
       )}
       <main className="page-shell-main">
-        <div className="page-shell-heading">
-          <span className="eyebrow">{eyebrow}</span>
-          <h1>{pageTitle}</h1>
-          {description && <p className="page-shell-description">{description}</p>}
-        </div>
+        {showHeading && (
+          <div className="page-shell-heading">
+            <span className="eyebrow">{eyebrow}</span>
+            <h1>{pageTitle}</h1>
+            {description && <p className="page-shell-description">{description}</p>}
+          </div>
+        )}
         {children && <div className="page-shell-content">{children}</div>}
       </main>
       {!isAppPage && (

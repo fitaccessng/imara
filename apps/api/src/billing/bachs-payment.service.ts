@@ -14,14 +14,20 @@ import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
 const WEBHOOK_TOLERANCE_SECONDS = 300;
 const CHECKOUT_VERIFICATION_INTERVAL_MS = 10_000;
 
-type PaymentAttemptForFulfillment = {
+export type PaymentAttemptForReconciliation = {
   id: string;
   userId: string;
   checkoutId: string | null;
   plan: Plan;
   amountMinor: bigint;
   currency: string;
+  user: { email: string };
 };
+
+type PaymentAttemptForFulfillment = Pick<
+  PaymentAttemptForReconciliation,
+  'id' | 'userId' | 'checkoutId' | 'plan' | 'amountMinor' | 'currency'
+>;
 
 export type AdminCheckoutVerification = {
   checkoutId: string;
@@ -297,7 +303,28 @@ export class BachsPaymentService {
     });
     if (!user) throw new NotFoundException('Payment account not found');
 
-    const verification = await this.fetchAndVerifyCheckout(attempt, user.email);
+    return this.verifyAdminAttempt(attempt, checkoutId, user.email);
+  }
+
+  async verifySelectedCheckoutForAdmin(
+    attempt: PaymentAttemptForReconciliation,
+  ): Promise<AdminCheckoutVerification> {
+    const checkoutId = attempt.checkoutId;
+    if (!checkoutId || !/^chk_[A-Za-z0-9_-]+$/.test(checkoutId)) {
+      throw new BadRequestException('Bachs checkout ID is invalid.');
+    }
+    if (attempt.plan === Plan.FREE || attempt.amountMinor <= 0n) {
+      throw new BadRequestException('Only paid plan checkouts can activate a subscription.');
+    }
+    return this.verifyAdminAttempt(attempt, checkoutId, attempt.user.email);
+  }
+
+  private async verifyAdminAttempt(
+    attempt: PaymentAttemptForFulfillment,
+    checkoutId: string,
+    userEmail: string,
+  ): Promise<AdminCheckoutVerification> {
+    const verification = await this.fetchAndVerifyCheckout(attempt, userEmail);
     return {
       checkoutId,
       userId: attempt.userId,
