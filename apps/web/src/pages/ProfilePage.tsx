@@ -1,6 +1,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  Archive,
   AlertCircle,
   ArrowRight,
   CheckCircle2,
@@ -14,7 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { useAuth } from "../auth/AuthProvider";
@@ -171,6 +172,12 @@ export function ProfilePage() {
       label: "Privacy",
       description: "Your account protection",
       icon: ShieldCheck,
+    },
+    {
+      id: "backup",
+      label: "Backup & recovery",
+      description: "Protect and restore your files",
+      icon: Archive,
     },
   ];
 
@@ -561,6 +568,34 @@ export function ProfilePage() {
                     through your sign-in credentials and security settings.
                   </p>
                 </div>
+              </div>
+            </section>
+
+            <section
+              id="backup"
+              className="scroll-mt-6 overflow-hidden rounded-2xl border border-[#E2E9E3] bg-white shadow-[0_5px_20px_rgba(16,43,70,0.035)]"
+            >
+              <div className="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAF7ED] text-[#20AD43]">
+                    <Archive size={20} />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-bold text-[#102B46] sm:text-lg">
+                      Backup &amp; recovery
+                    </h2>
+                    <p className="mt-1 text-xs leading-5 text-[#8A97A6] sm:text-sm">
+                      Manage recovery points for your files and restore a backup when you need it.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to="/backup"
+                  className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#16834A] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#126D3D] sm:w-auto"
+                >
+                  Open backup &amp; recovery
+                  <ArrowRight size={15} />
+                </Link>
               </div>
             </section>
 

@@ -551,33 +551,33 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
         ) : !draft ? (
           <section aria-label="Notes" className="space-y-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              {shared && workspaces.length > 1 ? (
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                  <span>Workspace</span>
-                  <select
-                    value={workspace?.id ?? ""}
-                    onChange={(event) => selectWorkspace(event.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 transition focus:border-[#09294b] focus:outline-none"
-                  >
-                    {workspaces.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    {shared ? "Shared notes" : "Your notes"}
-                  </h2>
-                  <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
-                    {notes.length}
-                  </span>
-                </div>
-              )}
-
               <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  {shared ? "Shared notes" : "Your notes"}
+                </h2>
+                <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+                  {notes.length}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                {shared && workspaces.length > 1 && (
+                  <label className="inline-flex shrink-0 items-center gap-2 text-xs font-medium text-slate-600">
+                    <span className="sr-only">Workspace</span>
+                    <select
+                      value={workspace?.id ?? ""}
+                      onChange={(event) => selectWorkspace(event.target.value)}
+                      aria-label="Select business workspace"
+                      className="max-w-36 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 transition focus:border-[#09294b] focus:outline-none"
+                    >
+                      {workspaces.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="relative flex-1 sm:w-64 sm:flex-initial">
                   <Search
                     size={15}

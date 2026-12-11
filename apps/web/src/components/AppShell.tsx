@@ -499,9 +499,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NavLink to="/files" end className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <Files size={17} strokeWidth={1.8} /><span>Your files</span>
           </NavLink>
-          <NavLink to="/backup" end className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
-            <ShieldCheck size={17} strokeWidth={1.8} /><span>Backup &amp; Recovery</span>
-          </NavLink>
           <NavLink to="/documents" className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
             <FileSignature size={17} strokeWidth={1.8} /><span>Forms &amp; documents</span>
           </NavLink>

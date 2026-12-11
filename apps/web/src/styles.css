@@ -1636,6 +1636,37 @@ input, select, textarea { max-width: 100%; }
 .workspace-page-heading { align-items: flex-end; }
 .workspace-productivity-page > .workspace-page-heading { margin-bottom: 0; }
 .workspace-productivity-page .workspace-select-label { margin-top: 13px; }
+.workspace-forms-page {
+  width: min(1024px, 100%);
+  border-radius: 20px;
+  background: #f7faf7;
+  padding: clamp(16px, 3vw, 28px);
+  color: #172b3a;
+}
+.workspace-form-card,
+.workspace-form-editor,
+.workspace-form-responses {
+  border-color: #e2e9e3;
+  border-radius: 16px;
+  box-shadow: 0 5px 20px rgb(16 43 70 / 4%);
+}
+.workspace-form-card { transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.workspace-form-card:hover { border-color: #c9ddce; box-shadow: 0 9px 24px rgb(16 43 70 / 7%); transform: translateY(-1px); }
+.workspace-form-card.border-emerald-500,
+.workspace-form-card.border-emerald-500:hover { border-color: #16834a; }
+.workspace-forms-page input:not([type="checkbox"]),
+.workspace-forms-page textarea,
+.workspace-forms-page select {
+  border-color: #dfe7e0;
+  border-radius: 10px;
+}
+.workspace-forms-page input:not([type="checkbox"]):focus,
+.workspace-forms-page textarea:focus,
+.workspace-forms-page select:focus {
+  border-color: #16834a;
+  outline: 3px solid rgb(22 131 74 / 12%);
+  outline-offset: 1px;
+}
 .workspace-select-label { display: flex; align-items: center; gap: 8px; margin-top: 13px; color: #8b9690; font-size: 9px; }
 .workspace-select-wrap { position: relative; display: inline-flex; align-items: center; }
 .workspace-select-wrap select { min-width: 180px; appearance: none; border: 1px solid #dfe4da; border-radius: 3px; background: #fcfbf7; padding: 8px 29px 8px 10px; color: #345248; font-size: 10px; }
