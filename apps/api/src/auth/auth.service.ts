@@ -320,14 +320,23 @@ export class AuthService {
     return this.createSession(user, userAgent);
   }
 
-  async signInWithGoogle(idToken: string, userAgent?: string) {
+  async signInWithGoogle(
+    input: {
+      idToken: string;
+      accountType?: 'PERSONAL' | 'BUSINESS';
+      workspaceName?: string;
+      referralCode?: string;
+      registrationIp?: string;
+    },
+    userAgent?: string,
+  ) {
     if (!this.googleVerifier) {
       throw new ServiceUnavailableException('Google sign-in is unavailable');
     }
 
     let identity;
     try {
-      identity = await this.googleVerifier.verify(idToken);
+      identity = await this.googleVerifier.verify(input.idToken);
     } catch (error) {
       if (error instanceof ServiceUnavailableException) throw error;
       // Keep token verification errors generic; never return provider diagnostics.
@@ -378,12 +387,30 @@ export class AuthService {
         }
 
         const freePlan = await this.plans.getPlan(Plan.FREE, tx);
+        const referralCode = input.referralCode?.trim().toUpperCase();
+        const ambassador = referralCode
+          ? await tx.ambassador.findUnique({
+            where: { referralCode },
+            select: { id: true },
+          })
+          : null;
+        const inviter = referralCode && !ambassador
+          ? await tx.user.findUnique({
+            where: { referralCode },
+            select: { id: true },
+          })
+          : null;
+        if (referralCode && !ambassador && !inviter) {
+          throw new BadRequestException('Referral code is invalid');
+        }
+
         const user = await tx.user.create({
           data: {
             email,
             name,
             passwordHash,
             referralCode: randomUUID().replace(/-/g, '').toUpperCase(),
+            ...(inviter ? { referredByUserId: inviter.id } : {}),
             emailVerifiedAt: new Date(),
             subscription: {
               create: {
@@ -395,6 +422,45 @@ export class AuthService {
           },
           select,
         });
+
+        if (inviter) await creditVerifiedReferral(tx, inviter.id);
+        if (ambassador) {
+          await createAmbassadorReferralAtSignup(tx, {
+            ambassadorId: ambassador.id,
+            referredUserId: user.id,
+            referredUserEmail: email,
+            registrationIp: input.registrationIp,
+          });
+        }
+
+        if (input.accountType === 'BUSINESS') {
+          const workspaceName = input.workspaceName?.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+            || `${name.replace(/[\u0000-\u001f\u007f]/g, '')}'s workspace`;
+          const workspace = await tx.workspace.create({
+            data: {
+              name: workspaceName,
+              ownerUserId: user.id,
+              storageLimitBytes: freePlan.storageLimitBytes,
+            },
+          });
+          await tx.workspaceMember.create({
+            data: {
+              workspaceId: workspace.id,
+              userId: user.id,
+              role: WorkspaceRole.OWNER,
+              status: WorkspaceMemberStatus.ACTIVE,
+            },
+          });
+          await tx.auditLog.create({
+            data: {
+              workspaceId: workspace.id,
+              actorId: user.id,
+              action: 'WORKSPACE_CREATED',
+              targetType: 'Workspace',
+              targetId: workspace.id,
+            },
+          });
+        }
         return user;
       }, { maxWait: 10_000 });
     } catch (error) {

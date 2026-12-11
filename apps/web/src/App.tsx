@@ -64,7 +64,6 @@ const OfflineAccessPage = lazy(() => import("./offline/OfflineAccessPage").then(
 const NotesPage = lazy(() => import("./notes/NotesPage").then((pages) => ({ default: pages.NotesPage })));
 const TasksPage = lazy(() => import("./productivity/TasksPage").then((pages) => ({ default: pages.TasksPage })));
 const MeetingsPage = lazy(() => import("./productivity/MeetingsPage").then((pages) => ({ default: pages.MeetingsPage })));
-const FormsPage = lazy(() => import("./productivity/FormsPages").then((pages) => ({ default: pages.FormsPage })));
 const PublicFormPage = lazy(() => import("./productivity/FormsPages").then((pages) => ({ default: pages.PublicFormPage })));
 
 const EventsPage = lazy(() => import("./events/EventPages").then((pages) => ({ default: pages.EventsPage })));
@@ -159,7 +158,6 @@ function ProtectedRoutes() {
         <Route path="/workspace/notes" element={<NotesPage shared />} />
         <Route path="/workspace/tasks" element={<TasksPage shared />} />
         <Route path="/workspace/meetings" element={<MeetingsPage shared />} />
-        <Route path="/workspace/forms" element={<FormsPage />} />
         <Route path="/workspace/file-deliveries" element={<WorkspaceFileDeliveriesPage />} />
         <Route path="/workspace/chat" element={<WorkspaceChatPage />} />
         <Route path="/workspace" element={<WorkspaceStoragePage />} />

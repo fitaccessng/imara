@@ -491,6 +491,15 @@ describe('session management', () => {
     const accountLock = jest.fn();
     const sessionCreate = jest.fn();
     const workspaceFindFirst = jest.fn();
+    const workspaceCreate = jest.fn();
+    const workspaceMemberCreate = jest.fn();
+    const auditLogCreate = jest.fn();
+    const ambassadorFindUnique = jest.fn();
+    const ambassadorProgramUpsert = jest.fn();
+    const ambassadorReferralFindMany = jest.fn();
+    const ambassadorReferralCreate = jest.fn();
+    const ambassadorCommissionCreate = jest.fn();
+    const queryRaw = jest.fn();
     const planFindUnique = jest.fn();
     const tx = {
       user: {
@@ -498,9 +507,20 @@ describe('session management', () => {
         create: createUser,
         updateMany: accountLock,
       },
+      ambassador: { findUnique: ambassadorFindUnique },
+      ambassadorProgramConfig: { upsert: ambassadorProgramUpsert },
+      ambassadorReferral: {
+        findMany: ambassadorReferralFindMany,
+        create: ambassadorReferralCreate,
+        updateMany: jest.fn(),
+      },
+      ambassadorCommission: { create: ambassadorCommissionCreate },
       planCatalogue: { findUnique: planFindUnique },
       session: { create: sessionCreate },
-      workspaceMember: { findFirst: workspaceFindFirst },
+      workspaceMember: { findFirst: workspaceFindFirst, create: workspaceMemberCreate },
+      workspace: { create: workspaceCreate },
+      auditLog: { create: auditLogCreate },
+      $queryRaw: queryRaw,
     };
     const transaction = jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
     const verify = jest.fn();
@@ -516,6 +536,15 @@ describe('session management', () => {
       sessionCreate.mockResolvedValue({ id: 'google-session-id' });
       workspaceFindFirst.mockResolvedValue(null);
       planFindUnique.mockResolvedValue({ storageLimitBytes: 1234n });
+      ambassadorFindUnique.mockResolvedValue(null);
+      ambassadorProgramUpsert.mockResolvedValue({ active: true });
+      ambassadorReferralFindMany.mockResolvedValue([]);
+      ambassadorReferralCreate.mockResolvedValue({
+        id: 'ambassador-referral-id',
+        registrationRewardNaira: 500n,
+      });
+      ambassadorCommissionCreate.mockResolvedValue({});
+      queryRaw.mockResolvedValue([]);
       verify.mockResolvedValue(identity);
       acceptPendingInvitationForUser.mockResolvedValue(null);
       jest.mocked(hashPassword).mockResolvedValue('random-password-hash');
@@ -533,7 +562,7 @@ describe('session management', () => {
     });
 
     it('creates a verified personal free account, accepts a pending invitation, and creates a session', async () => {
-      const result = await googleService.signInWithGoogle('opaque-google-id-token', 'Browser/1');
+      const result = await googleService.signInWithGoogle({ idToken: 'opaque-google-id-token' }, 'Browser/1');
 
       expect(verify).toHaveBeenCalledWith('opaque-google-id-token');
       expect(hashPassword).toHaveBeenCalledWith(expect.any(String));
@@ -578,9 +607,18 @@ describe('session management', () => {
     it('signs in an existing verified active account and handles pending invitations', async () => {
       lookup.mockResolvedValue(createdUser);
 
-      await googleService.signInWithGoogle('opaque-google-id-token');
+      await googleService.signInWithGoogle({
+        idToken: 'opaque-google-id-token',
+        accountType: 'BUSINESS',
+        workspaceName: 'Ignored metadata',
+        referralCode: 'AMB123ABC',
+        registrationIp: '192.0.2.10',
+      });
 
       expect(createUser).not.toHaveBeenCalled();
+      expect(transaction).toHaveBeenCalledTimes(1); // Session creation only; no signup transaction.
+      expect(workspaceCreate).not.toHaveBeenCalled();
+      expect(ambassadorFindUnique).not.toHaveBeenCalled();
       expect(acceptPendingInvitationForUser).toHaveBeenCalledWith(createdUser.id);
       expect(sessionCreate).toHaveBeenCalled();
     });
@@ -588,9 +626,79 @@ describe('session management', () => {
     it('preserves service-unavailable when Google sign-in is not configured', async () => {
       verify.mockRejectedValue(new ServiceUnavailableException('Google sign-in is unavailable'));
 
-      await expect(googleService.signInWithGoogle('opaque-google-id-token'))
+      await expect(googleService.signInWithGoogle({ idToken: 'opaque-google-id-token' }))
         .rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('creates business workspace and ambassador referral attribution for a new Google signup', async () => {
+      const ambassador = {
+        id: 'ambassador-id',
+        email: 'referrer@example.com',
+        referralCode: 'AMB123ABC',
+        status: 'ACTIVE',
+        linkEnabled: true,
+        registrationRateNaira: 500n,
+        activationRateNaira: 2500n,
+      };
+      ambassadorFindUnique
+        .mockResolvedValueOnce({ id: ambassador.id })
+        .mockResolvedValueOnce(ambassador);
+      workspaceCreate.mockResolvedValue({ id: 'business-workspace-id' });
+      workspaceFindFirst.mockResolvedValue({ workspaceId: 'business-workspace-id' });
+
+      const originalIpHashSecret = process.env.REFERRAL_IP_HASH_SECRET;
+      process.env.REFERRAL_IP_HASH_SECRET = 'test-secret';
+      try {
+        const result = await googleService.signInWithGoogle({
+          idToken: 'opaque-google-id-token',
+          accountType: 'BUSINESS',
+          workspaceName: '  Acme workspace  ',
+          referralCode: 'amb123abc',
+          registrationIp: '192.0.2.10',
+        });
+
+        expect(ambassadorFindUnique).toHaveBeenNthCalledWith(1, {
+          where: { referralCode: 'AMB123ABC' },
+          select: { id: true },
+        });
+        expect(ambassadorReferralCreate).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            ambassadorId: 'ambassador-id',
+            referredUserId: createdUser.id,
+            referralCode: 'AMB123ABC',
+            registrationIpHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          }),
+        });
+        expect(workspaceCreate).toHaveBeenCalledWith({
+          data: {
+            name: 'Acme workspace',
+            ownerUserId: createdUser.id,
+            storageLimitBytes: 1234n,
+          },
+        });
+        expect(workspaceMemberCreate).toHaveBeenCalledWith({
+          data: {
+            workspaceId: 'business-workspace-id',
+            userId: createdUser.id,
+            role: 'OWNER',
+            status: 'ACTIVE',
+          },
+        });
+        expect(auditLogCreate).toHaveBeenCalledWith({
+          data: {
+            workspaceId: 'business-workspace-id',
+            actorId: createdUser.id,
+            action: 'WORKSPACE_CREATED',
+            targetType: 'Workspace',
+            targetId: 'business-workspace-id',
+          },
+        });
+        expect(result.workspaceId).toBe('business-workspace-id');
+      } finally {
+        if (originalIpHashSecret === undefined) delete process.env.REFERRAL_IP_HASH_SECRET;
+        else process.env.REFERRAL_IP_HASH_SECRET = originalIpHashSecret;
+      }
     });
 
     it('resolves a concurrent email-unique conflict to the verified account instead of creating duplicates', async () => {
@@ -600,7 +708,7 @@ describe('session management', () => {
         clientVersion: 'test',
       }));
 
-      await googleService.signInWithGoogle('opaque-google-id-token');
+      await googleService.signInWithGoogle({ idToken: 'opaque-google-id-token' });
 
       expect(createUser).toHaveBeenCalledTimes(1);
       expect(acceptPendingInvitationForUser).toHaveBeenCalledWith(createdUser.id);
@@ -617,7 +725,7 @@ describe('session management', () => {
       verify.mockResolvedValue(verifiedIdentity);
       if (localUser) lookup.mockResolvedValue(localUser);
 
-      await expect(googleService.signInWithGoogle('opaque-google-id-token'))
+      await expect(googleService.signInWithGoogle({ idToken: 'opaque-google-id-token' }))
         .rejects.toBeInstanceOf(UnauthorizedException);
 
       expect(createUser).not.toHaveBeenCalled();

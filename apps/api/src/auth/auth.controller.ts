@@ -49,6 +49,12 @@ export class AuthController {
     return { user: result.user, workspaceId: result.workspaceId };
   }
 
+  @Get('google/status')
+  @HttpCode(HttpStatus.OK)
+  googleStatus() {
+    return { configured: Boolean(process.env.GOOGLE_CLIENT_ID?.trim()) };
+  }
+
   @Post('google')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
@@ -57,7 +63,10 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.auth.signInWithGoogle(dto.idToken, req.get('user-agent'));
+    const result = await this.auth.signInWithGoogle({
+      ...dto,
+      registrationIp: req.ip,
+    }, req.get('user-agent'));
     this.setSessionCookie(res, result);
     return { user: result.user, workspaceId: result.workspaceId };
   }

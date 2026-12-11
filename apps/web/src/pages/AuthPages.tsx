@@ -94,6 +94,130 @@ const primaryButtonClass =
 const secondaryLinkClass =
   "text-sm font-semibold text-[#20AD43] transition hover:text-[#168B36]";
 
+const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ||
+  "333565763045-31v8lgdua6pb9mcrssus0a2nib8kosna.apps.googleusercontent.com";
+
+type GoogleCredentialResponse = { credential?: string };
+type GoogleIdentityServices = {
+  accounts: {
+    id: {
+      initialize: (options: {
+        client_id: string;
+        callback: (response: GoogleCredentialResponse) => void;
+        auto_select: boolean;
+        cancel_on_tap_outside: boolean;
+      }) => void;
+      renderButton: (
+        parent: HTMLElement,
+        options: {
+          theme: "outline";
+          size: "large";
+          shape: "rectangular";
+          text: "continue_with";
+          logo_alignment: "left";
+          width: number;
+        },
+      ) => void;
+    };
+  };
+};
+
+declare global {
+  interface Window {
+    google?: GoogleIdentityServices;
+  }
+}
+
+let googleIdentityServicesLoad: Promise<void> | null = null;
+
+function loadGoogleIdentityServices(): Promise<void> {
+  if (window.google) return Promise.resolve();
+  if (googleIdentityServicesLoad) return googleIdentityServicesLoad;
+
+  googleIdentityServicesLoad = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      googleIdentityServicesLoad = null;
+      reject(new Error("Google sign-in could not load. Check your connection and try again."));
+    };
+    document.head.appendChild(script);
+  });
+  return googleIdentityServicesLoad;
+}
+
+function GoogleSignInButton({
+  clientId,
+  disabled,
+  onCredential,
+  onError,
+}: {
+  clientId: string;
+  disabled: boolean;
+  onCredential: (credential: string) => void;
+  onError: (message: string) => void;
+}) {
+  const buttonRef = useRef<HTMLDivElement>(null);
+  const credentialHandler = useRef(onCredential);
+  const errorHandler = useRef(onError);
+  credentialHandler.current = onCredential;
+  errorHandler.current = onError;
+
+  useEffect(() => {
+    let active = true;
+    void loadGoogleIdentityServices().then(() => {
+      if (!active || !buttonRef.current) return;
+      if (!window.google) throw new Error("Google sign-in could not initialize. Please try again.");
+      const google = window.google;
+      google.accounts.id.initialize({
+        client_id: clientId,
+        auto_select: false,
+        cancel_on_tap_outside: true,
+        callback: ({ credential }) => {
+          if (!credential) {
+            errorHandler.current("Google sign-in did not return an ID token. Please try again.");
+            return;
+          }
+          credentialHandler.current(credential);
+        },
+      });
+      buttonRef.current.replaceChildren();
+      google.accounts.id.renderButton(buttonRef.current, {
+        theme: "outline",
+        size: "large",
+        shape: "rectangular",
+        text: "continue_with",
+        logo_alignment: "left",
+        width: Math.min(400, Math.max(200, Math.floor(buttonRef.current.clientWidth))),
+      });
+    }).catch((error: unknown) => {
+      if (active) {
+        errorHandler.current(
+          error instanceof Error ? error.message : "Google sign-in could not load. Please try again.",
+        );
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [clientId]);
+
+  return (
+    <div
+      ref={buttonRef}
+      className="min-h-10 w-full overflow-hidden rounded-lg"
+      aria-label="Continue with Google"
+      aria-disabled={disabled}
+      style={{ pointerEvents: disabled ? "none" : "auto", opacity: disabled ? 0.6 : 1 }}
+    />
+  );
+}
+
 /* -------------------------------------------------------
    REUSABLE AUTHENTICATION LAYOUT
 ------------------------------------------------------- */
@@ -378,6 +502,8 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [accountType, setAccountType] = useState<"PERSONAL" | "BUSINESS">("PERSONAL");
   const [workspaceName, setWorkspaceName] = useState("");
+  const [googlePending, setGooglePending] = useState(false);
+  const googleSignInInFlight = useRef(false);
 
   const formSchema = authSchema.superRefine((values, context) => {
     if (mode === "register" && values.password.length > 0 && !signupPasswordPattern.test(values.password)) {
@@ -560,6 +686,42 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       setVerificationError(true);
     } finally {
       setResendingVerification(false);
+    }
+  }
+
+  async function signInWithGoogle(idToken: string) {
+    if (googleSignInInFlight.current) return;
+    googleSignInInFlight.current = true;
+    setFormError("");
+    setGooglePending(true);
+    try {
+      const result = await apiRequest<{ user: User; workspaceId: string | null }>("/auth/google", {
+        method: "POST",
+        body: JSON.stringify({
+          idToken,
+          ...(mode === "register"
+            ? {
+                accountType: inviteToken ? "PERSONAL" : accountType,
+                ...(referralCode && !inviteToken ? { referralCode } : {}),
+                ...(accountType === "BUSINESS" && !inviteToken && workspaceName.trim()
+                  ? { workspaceName: workspaceName.trim() }
+                  : {}),
+              }
+            : {}),
+        }),
+      });
+
+      setUser(result.user);
+      const destination =
+        invitationReturnTo ||
+        returnTo ||
+        (result.workspaceId ? workspaceHref("/workspace", result.workspaceId) : "/dashboard");
+      navigate(destination, { replace: true });
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Google sign-in could not be completed.");
+    } finally {
+      googleSignInInFlight.current = false;
+      setGooglePending(false);
     }
   }
 
@@ -810,7 +972,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         <button
           className={primaryButtonClass}
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || googlePending}
         >
           {isSubmitting
             ? "Please wait..."
@@ -820,6 +982,23 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
 
           {!isSubmitting && <ArrowRight size={17} />}
         </button>
+
+        <>
+          <div className="flex items-center gap-3 py-1" aria-hidden="true">
+            <span className="h-px flex-1 bg-[#E5EAF0]" />
+            <span className="text-[10px] font-semibold tracking-[0.12em] text-[#A0AEC0]">OR CONTINUE WITH</span>
+            <span className="h-px flex-1 bg-[#E5EAF0]" />
+          </div>
+          <GoogleSignInButton
+            clientId={GOOGLE_CLIENT_ID}
+            disabled={isSubmitting || googlePending}
+            onCredential={(credential) => void signInWithGoogle(credential)}
+            onError={setFormError}
+          />
+          {googlePending && (
+            <p className="text-center text-xs text-[#718096]" role="status">Signing in with Google…</p>
+          )}
+        </>
 
       </form>
 

@@ -1636,12 +1636,12 @@ input, select, textarea { max-width: 100%; }
 .workspace-page-heading { align-items: flex-end; }
 .workspace-productivity-page > .workspace-page-heading { margin-bottom: 0; }
 .workspace-productivity-page .workspace-select-label { margin-top: 13px; }
-.workspace-forms-page {
-  width: min(1024px, 100%);
-  border-radius: 20px;
-  background: #f7faf7;
-  padding: clamp(16px, 3vw, 28px);
-  color: #172b3a;
+.workspace-forms-page.document-studio-page {
+  width: min(1440px, 100%);
+  border-radius: 0;
+  background: transparent;
+  padding: clamp(18px, 4vw, 48px);
+  color: #203c2e;
 }
 .workspace-form-card,
 .workspace-form-editor,
@@ -1667,6 +1667,114 @@ input, select, textarea { max-width: 100%; }
   outline: 3px solid rgb(22 131 74 / 12%);
   outline-offset: 1px;
 }
+.workspace-forms-page .document-studio-page-head { margin-bottom: 25px; }
+.workspace-forms-page .document-studio-create { grid-template-columns: minmax(0, 1fr); padding-bottom: 0; }
+.workspace-forms-page .document-studio-template-picker .document-studio-template {
+  width: 100%;
+  min-height: 65px;
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 9px 10px;
+  text-align: left;
+}
+.workspace-forms-page .document-studio-template-picker .document-studio-template > svg { display: block; margin-left: auto; }
+.workspace-forms-page .document-studio-template-picker .document-studio-template-copy { flex: 1; gap: 3px; }
+.workspace-forms-page .document-studio-template-picker .document-studio-template-copy strong { font-size: 12px; }
+.workspace-forms-page .document-studio-template-picker .document-studio-template-copy small { max-width: none; font-size: 9px; }
+.workspace-forms-studio { min-height: 590px; grid-template-columns: minmax(235px, 275px) minmax(0, 1fr); }
+.workspace-forms-page .workspace-form-library { max-height: 560px; overflow-y: auto; align-content: start; }
+.workspace-form-workspace-select { display: grid; width: fit-content; gap: 5px; margin-top: 15px; color: #87917f; font-size: 9px; }
+.workspace-form-workspace-select > span:last-child { position: relative; display: inline-flex; align-items: center; }
+.workspace-form-workspace-select select {
+  min-width: 190px;
+  min-height: 35px;
+  appearance: none;
+  padding: 0 32px 0 10px;
+  border: 1px solid #e1e8df !important;
+  border-radius: 8px !important;
+  background: #fff;
+  color: #405344;
+  font-size: 11px;
+}
+.workspace-form-workspace-select svg { position: absolute; right: 10px; color: #87917f; pointer-events: none; }
+.workspace-form-editor-controls,
+.workspace-form-actions { display: flex; align-items: center; gap: 8px; }
+.workspace-form-actions { flex-wrap: wrap; justify-content: flex-end; }
+.document-primary-button,
+.document-secondary-button {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 1px solid #dfe7dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #526553;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.document-primary-button { border-color: #397c52; background: #397c52; color: #fff; }
+.document-primary-button:hover { border-color: #2e6944; background: #2e6944; }
+.document-secondary-button:hover { border-color: #cad9c8; background: #f7faf5; color: #315a43; }
+.document-primary-button:disabled,
+.document-secondary-button:disabled { cursor: wait; opacity: .6; }
+.document-secondary-button > span { min-width: 19px; padding: 2px 5px; border-radius: 20px; background: #edf2e8; color: #5b705d; text-align: center; }
+.workspace-form-status { display: inline-flex; align-items: center; gap: 7px; color: #849080; font-size: 10px; }
+.workspace-form-status > span { width: 7px; height: 7px; border-radius: 50%; background: #c79a54; }
+.workspace-form-status.is-shared > span { background: #55916b; box-shadow: 0 0 0 3px #e6f2e8; }
+.workspace-form-delete { color: #9c726c; }
+.workspace-form-share-link { margin: 14px 24px 0; }
+.workspace-forms-alert { margin: 12px 24px 0 !important; }
+.workspace-form-editor .document-editor-intro { margin-bottom: 22px; }
+.workspace-form-editor .document-editor-field { margin-bottom: 22px; }
+.workspace-form-editor .document-title-field { margin-bottom: 14px; }
+.workspace-form-question { gap: 12px; }
+.workspace-form-question-top { display: flex; align-items: center; }
+.workspace-form-question .form-question-card-top { gap: 9px; }
+.workspace-form-question-number {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: #edf3e9;
+  color: #527456;
+  font-size: 10px;
+  font-weight: 750;
+}
+.workspace-form-question .form-question-card-top > strong { color: #576857; font-size: 11px; }
+.workspace-form-question .document-icon-button { margin-left: auto; }
+.workspace-form-question-options { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.workspace-form-question-options > select { min-height: 38px; padding: 0 10px; }
+.workspace-form-question-options > label { display: inline-flex; align-items: center; gap: 7px; color: #718071; font-size: 10px; white-space: nowrap; }
+.workspace-form-question-options input[type="checkbox"] { width: 15px; height: 15px; accent-color: #397c52; }
+.workspace-form-options { margin-top: 1px; }
+.workspace-form-add-question {
+  display: inline-flex;
+  min-height: 39px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px dashed #cfdccc;
+  border-radius: 9px;
+  background: #fbfcf9;
+  color: #527456;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.workspace-form-add-question:hover { border-color: #9db79e; background: #f4f8f1; }
+.workspace-form-response-list { display: grid; max-height: 620px; gap: 11px; overflow-y: auto; padding-right: 2px; }
+.workspace-form-response-list .form-response-card header { flex-wrap: wrap; }
+.workspace-form-response-list .form-response-card header > time { margin-left: auto; color: #899386; font-size: 10px; }
+.workspace-form-loading { display: flex; min-height: 120px; align-items: center; justify-content: center; gap: 9px; color: #879184; font-size: 11px; }
+.workspace-forms-welcome { grid-column: 1 / -1; min-height: 480px; }
+.workspace-forms-page .document-studio-editor { min-height: 100%; }
 .workspace-select-label { display: flex; align-items: center; gap: 8px; margin-top: 13px; color: #8b9690; font-size: 9px; }
 .workspace-select-wrap { position: relative; display: inline-flex; align-items: center; }
 .workspace-select-wrap select { min-width: 180px; appearance: none; border: 1px solid #dfe4da; border-radius: 3px; background: #fcfbf7; padding: 8px 29px 8px 10px; color: #345248; font-size: 10px; }

@@ -1,12 +1,24 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Clipboard, Eye, FilePlus2, Link2, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardList,
+  Eye,
+  FilePlus2,
+  Link2,
+  LoaderCircle,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useParams } from "react-router-dom";
 import { apiRequest } from "../lib/api";
 import { buildPublicAppUrl } from "../lib/public-url";
 import { PageShell } from "../pages/PageShell";
 import { useWorkspaceScope } from "../workspaces/useWorkspaceScope";
-import { WorkspacePageHeading } from "../workspaces/WorkspacePageHeading";
+import "../documents/documents.css";
 import type { FormQuestion, FormQuestionType, FormResponse, WorkspaceForm } from "./types";
 
 type QuestionDraft = FormQuestion & { choicesText: string };
@@ -45,6 +57,40 @@ function cleanQuestion(question: QuestionDraft): FormQuestion {
   };
 }
 
+function hasFormDraftChanges(draft: FormDraft, saved: WorkspaceForm | null): boolean {
+  if (!saved) {
+    return Boolean(
+      draft.title.trim() ||
+      draft.description.trim() ||
+      draft.questions.some((question) =>
+        question.prompt.trim() ||
+        question.choicesText.trim() ||
+        question.required ||
+        question.type !== "SHORT_ANSWER"
+      )
+    );
+  }
+  if (
+    draft.title.trim() !== saved.title ||
+    draft.description.trim() !== (saved.description ?? "") ||
+    draft.questions.length !== saved.schema.questions.length
+  ) return true;
+
+  return draft.questions.some((question, index) => {
+    const original = saved.schema.questions[index];
+    const isChoiceQuestion = question.type === "MULTIPLE_CHOICE" || question.type === "CHECKBOXES";
+    const choices = isChoiceQuestion
+      ? question.choicesText.split("\n").map((choice) => choice.trim()).filter(Boolean)
+      : [];
+    const originalChoices = isChoiceQuestion ? original.choices ?? [] : [];
+    return question.id !== original.id ||
+      question.prompt.trim() !== original.prompt ||
+      question.type !== original.type ||
+      question.required !== original.required ||
+      JSON.stringify(choices) !== JSON.stringify(originalChoices);
+  });
+}
+
 function publicFormUrl(token: string): string {
   return buildPublicAppUrl(
     `/form/${encodeURIComponent(token)}`,
@@ -60,9 +106,19 @@ export function FormsPage() {
   const basePath = `/workspaces/${workspaceId}/forms`;
   const [draft, setDraft] = useState<FormDraft | null>(null);
   const [selectedForm, setSelectedForm] = useState<WorkspaceForm | null>(null);
+  const [activePanel, setActivePanel] = useState<"EDITOR" | "RESPONSES">("EDITOR");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [shareLink, setShareLink] = useState("");
+  useEffect(() => {
+    setSelectedForm(null);
+    setDraft(null);
+    setActivePanel("EDITOR");
+    setShareLink("");
+    setMessage("");
+    setError("");
+  }, [workspaceId]);
+
   const formsQuery = useQuery({
     queryKey: ["workspace-forms", workspaceId],
     queryFn: () => apiRequest<WorkspaceForm[]>(basePath),
@@ -71,7 +127,7 @@ export function FormsPage() {
   const responsesQuery = useQuery({
     queryKey: ["workspace-form-responses", workspaceId, selectedForm?.id],
     queryFn: () => apiRequest<FormResponse[]>(`${basePath}/${selectedForm?.id}/responses`),
-    enabled: Boolean(selectedForm?.id),
+    enabled: Boolean(selectedForm?.id && activePanel === "RESPONSES"),
   });
 
   const save = useMutation({
@@ -89,7 +145,7 @@ export function FormsPage() {
     onSuccess: async (form) => {
       await queryClient.invalidateQueries({ queryKey: ["workspace-forms", workspaceId] });
       setSelectedForm(form);
-      setDraft(null);
+      setDraft(toDraft(form));
       setMessage("Form saved.");
       setError("");
     },
@@ -114,6 +170,7 @@ export function FormsPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["workspace-forms", workspaceId] });
       setMessage("The form link has been disabled.");
+      setShareLink("");
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The public link could not be disabled."),
   });
@@ -122,6 +179,8 @@ export function FormsPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["workspace-forms", workspaceId] });
       setSelectedForm(null);
+      setDraft(null);
+      setActivePanel("EDITOR");
       setMessage("Form deleted.");
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : "The form could not be deleted."),
@@ -132,10 +191,33 @@ export function FormsPage() {
   const activeResponseForm = selectedForm ? selectedIsCurrent ?? selectedForm : null;
 
   function openForm(form: WorkspaceForm) {
+    if (
+      draft &&
+      activePanel === "EDITOR" &&
+      hasFormDraftChanges(draft, selectedForm) &&
+      !window.confirm("Discard your unsaved changes and open another form?")
+    ) return;
     setSelectedForm(form);
     setDraft(toDraft(form));
+    setActivePanel("EDITOR");
     setMessage("");
     setError("");
+    setShareLink("");
+  }
+
+  function openResponses() {
+    setActivePanel("RESPONSES");
+    setMessage("");
+    setError("");
+  }
+
+  function closeForm() {
+    setSelectedForm(null);
+    setDraft(null);
+    setActivePanel("EDITOR");
+    setMessage("");
+    setError("");
+    setShareLink("");
   }
 
   function updateQuestion(index: number, patch: Partial<QuestionDraft>) {
@@ -163,69 +245,424 @@ export function FormsPage() {
   }
 
   return (
-    <PageShell eyebrow="BUSINESS WORKSPACE" title="IMARA Forms" description="Build shareable forms and collect responses directly in the workspace." showHeading={false}>
-      <main className="workspace-productivity-page workspace-forms-page mx-auto max-w-[1100px] space-y-5 pb-10">
-        <WorkspacePageHeading
-          workspace={workspace}
-          workspaces={workspaces}
-          selectWorkspace={selectWorkspace}
-          eyebrow="BUSINESS · PRODUCTIVITY"
-          title="Workspace forms"
-          subtitle="Build shareable forms and collect responses directly in the workspace."
-        />
-        {workspacesQuery.isError ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">Workspaces could not be loaded. Try refreshing the page.</p>
-          : !workspace ? <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Join a business workspace to create and manage forms.</p>
-            : (
-              <>
-                <section className={`grid gap-5 ${selectedForm && !draft ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,.85fr)]"}`}>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-emerald-700">WORKSPACE FORMS</p><p className="mt-1 text-sm text-slate-500">{forms.length} forms</p></div><button type="button" onClick={() => { setSelectedForm(null); setDraft({ title: "", description: "", questions: [freshQuestion()] }); setMessage(""); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#16834A] px-4 text-sm font-semibold text-white"><FilePlus2 size={16} /> New form</button></div>
-                    {formsQuery.isPending ? <p className="rounded-2xl bg-white p-6 text-sm text-slate-500">Loading forms…</p>
-                      : formsQuery.isError ? <p role="alert" className="rounded-2xl bg-white p-6 text-sm text-red-700">{formsQuery.error.message}</p>
-                        : forms.length ? forms.map((form) => <article key={form.id} className={`workspace-form-card rounded-2xl border bg-white p-4 ${selectedForm?.id === form.id ? "border-emerald-500 shadow-sm" : "border-slate-200"}`}>
-                          <button type="button" onClick={() => openForm(form)} className="w-full text-left"><span className="flex items-center justify-between gap-3"><span className="font-semibold text-slate-900">{form.title}</span><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${form.shareActive ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{form.shareActive ? "SHARED" : "DRAFT"}</span></span><span className="mt-2 block text-xs text-slate-500">{form.schema.questions.length} questions · {form.responseCount} responses</span></button>
-                          <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => share.mutate(form.id)} disabled={share.isPending} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><Link2 size={14} /> {form.shareActive ? "Create new link" : "Share form"}</button>{form.shareActive && <button type="button" onClick={() => revoke.mutate(form.id)} disabled={revoke.isPending} className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Disable link</button>}<button type="button" onClick={() => { setSelectedForm(form); setDraft(null); }} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700"><Eye size={14} /> Responses</button><button type="button" onClick={() => { if (window.confirm(`Delete “${form.title}” and its responses?`)) remove.mutate(form.id); }} disabled={remove.isPending} aria-label={`Delete ${form.title}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-red-700 disabled:opacity-50"><Trash2 size={14} /> Delete</button></div>
-                        </article>) : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center"><Clipboard className="mx-auto text-emerald-700" size={25} /><p className="mt-3 font-semibold text-slate-900">No forms yet</p><p className="mt-1 text-sm text-slate-500">Create a form for registrations, feedback or document submissions.</p></div>}
-                  </div>
-                  {draft ? <form onSubmit={submit} className="workspace-form-editor space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between"><h2 className="text-lg font-semibold text-slate-900">{draft.id ? "Edit form" : "Build a form"}</h2><button type="button" onClick={() => setDraft(null)} className="text-sm text-slate-500">Close</button></div>
-                    <label className="block text-sm font-medium text-slate-700">Form title<input required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label>
-                    <label className="block text-sm font-medium text-slate-700">Description<textarea maxLength={1000} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={2} className="mt-1.5 w-full rounded-xl border border-slate-200 p-3" /></label>
-                    <div className="space-y-3">{draft.questions.map((question, index) => <div key={question.id} className="space-y-3 rounded-xl border border-slate-200 p-3">
-                      <div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Question {index + 1}</p><button type="button" aria-label={`Remove question ${index + 1}`} onClick={() => setDraft({ ...draft, questions: draft.questions.filter((_, itemIndex) => itemIndex !== index) })} className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>
-                      <input value={question.prompt} maxLength={500} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} placeholder="What would you like to ask?" className="min-h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-                      <div className="flex flex-wrap items-center gap-3"><select value={question.type} onChange={(event) => updateQuestion(index, { type: event.target.value as FormQuestionType, choicesText: "" })} className="min-h-10 flex-1 rounded-lg border border-slate-200 px-3 text-sm">{questionTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(index, { required: event.target.checked })} /> Required</label></div>
-                      {(question.type === "MULTIPLE_CHOICE" || question.type === "CHECKBOXES") && <label className="block text-xs font-medium text-slate-600">Options <span className="font-normal">one per line</span><textarea value={question.choicesText} onChange={(event) => updateQuestion(index, { choicesText: event.target.value })} rows={3} className="mt-1.5 w-full rounded-lg border border-slate-200 p-2 text-sm" /></label>}
-                    </div>)}</div>
-                    <button type="button" onClick={() => setDraft({ ...draft, questions: [...draft.questions, freshQuestion()] })} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 text-sm font-semibold text-slate-700"><Plus size={15} /> Add question</button>
-                    {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-                    <button disabled={save.isPending} className="min-h-11 w-full rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-50">{save.isPending ? "Saving…" : "Save form"}</button>
-                  </form> : activeResponseForm && <div className="workspace-form-responses space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 pb-4">
-                      <div><p className="text-xs font-bold uppercase tracking-[.14em] text-emerald-700">FORM RESULTS</p><h2 className="mt-1 text-xl font-semibold text-slate-900">Responses</h2><p className="mt-1 text-sm text-slate-500">{activeResponseForm.title}</p></div>
-                      <div className="flex items-center gap-3"><span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">{responsesQuery.data?.length ?? activeResponseForm.responseCount} total</span><button type="button" aria-label="Edit form" onClick={() => selectedIsCurrent && openForm(selectedIsCurrent)} className="text-sm font-semibold text-emerald-700">Edit form</button></div>
-                    </div>
-                    {responsesQuery.isPending ? <p className="text-sm text-slate-500">Loading responses…</p>
-                      : responsesQuery.isError ? <p role="alert" className="text-sm text-red-700">{responsesQuery.error.message}</p>
-                        : responsesQuery.data?.length ? <div className="max-h-[720px] space-y-3 overflow-y-auto pr-1">{responsesQuery.data.map((response) => <article key={response.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                          <header className="flex flex-wrap items-start justify-between gap-3">
-                            <div><p className="font-semibold text-slate-900">{response.respondentName}</p><p className="mt-1 break-all text-xs text-slate-500">{response.respondentEmail}</p></div>
-                            <div className="text-right"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">Submitted</span><p className="mt-1 text-xs text-slate-500">{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(response.submittedAt))}</p></div>
-                          </header>
-                          <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-                            {activeResponseForm.schema.questions.map((question) => <div key={question.id} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2.5">
-                              <dt className="text-xs font-semibold leading-5 text-slate-500">{question.prompt}</dt>
-                              <dd className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{question.type === "FILE_UPLOAD" && response.answers[question.id] ? "File attached" : formatAnswer(response.answers[question.id])}</dd>
-                            </div>)}
-                          </dl>
-                        </article>)}</div> : <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No responses have been submitted yet.</p>}
-                  </div>}
-                </section>
-                {message && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}
-                {shareLink && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-100 bg-white p-3"><input readOnly aria-label="Public form link" value={shareLink} className="min-w-0 flex-1 bg-transparent text-xs text-slate-700" /><button type="button" onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setMessage("Form link copied.")).catch(() => setError("Clipboard access is unavailable. Select and copy the link."))} className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700">Copy link</button></div>}
-                {error && !draft && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-              </>
+    <PageShell
+      eyebrow="BUSINESS WORKSPACE"
+      title="IMARA Forms"
+      description="Build shareable forms and collect responses directly in the workspace."
+      showHeading={false}
+    >
+      <main className="document-studio-page workspace-forms-page">
+        <header className="document-studio-page-head">
+          <div className="document-studio-page-copy">
+            <p className="document-studio-kicker">
+              IMARA <span>/</span> BUSINESS WORKSPACE
+            </p>
+            <h1>Workspace forms</h1>
+            <p>Build thoughtful forms, share them with your team, and keep every response in one place.</p>
+            {workspace && workspaces.length > 1 && (
+              <label className="workspace-form-workspace-select">
+                <span>Workspace</span>
+                <span>
+                  <select
+                    value={workspace.id}
+                    onChange={(event) => {
+                      closeForm();
+                      selectWorkspace(event.target.value);
+                    }}
+                    aria-label="Select business workspace"
+                  >
+                    {workspaces.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </span>
+              </label>
             )}
+          </div>
+
+          <section className="document-studio-template-picker" aria-label="Create a form">
+            <div className="document-studio-template-heading">
+              <span>GET STARTED</span>
+              <span>One simple step</span>
+            </div>
+            <div className="document-studio-create">
+              <button
+                type="button"
+                className="document-studio-template"
+                disabled={!workspace || save.isPending}
+                onClick={() => {
+                  if (
+                    draft &&
+                    activePanel === "EDITOR" &&
+                    hasFormDraftChanges(draft, selectedForm) &&
+                    !window.confirm("Discard your unsaved changes and create a new form?")
+                  ) return;
+                  closeForm();
+                  setDraft({ title: "", description: "", questions: [freshQuestion()] });
+                }}
+              >
+                <span className="document-studio-type-icon type-form"><FilePlus2 size={18} /></span>
+                <span className="document-studio-template-copy">
+                  <strong>Create a form</strong>
+                  <small>Start with a blank form</small>
+                </span>
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+        </header>
+
+        {workspacesQuery.isError ? (
+          <p role="alert" className="document-studio-error workspace-forms-alert">
+            Workspaces could not be loaded. Try refreshing the page.
+          </p>
+        ) : !workspace ? (
+          <section className="document-studio">
+            <div className="document-studio-welcome workspace-forms-welcome">
+              <span className="document-studio-welcome-mark"><ClipboardList size={23} /></span>
+              <p className="eyebrow">BUSINESS WORKSPACE</p>
+              <h2>Your team’s forms<br />start here.</h2>
+              <p>Join or create a business workspace to build forms and manage responses together.</p>
+            </div>
+          </section>
+        ) : (
+          <>
+            <section className="document-studio workspace-forms-studio" aria-label="Workspace form library">
+              <aside className="document-studio-rail">
+                <div className="document-studio-rail-heading">
+                  <div>
+                    <h2>Form library</h2>
+                    <span>{forms.length} {forms.length === 1 ? "form" : "forms"} in {workspace.name}</span>
+                  </div>
+                  <span className="document-studio-count">{forms.length}</span>
+                </div>
+
+                <div className="document-studio-list workspace-form-library">
+                  {formsQuery.isPending ? (
+                    <p className="document-studio-muted">Loading your forms…</p>
+                  ) : formsQuery.isError ? (
+                    <div className="document-studio-error">
+                      <p>{formsQuery.error.message}</p>
+                      <button type="button" onClick={() => void formsQuery.refetch()}>Try again</button>
+                    </div>
+                  ) : forms.length ? (
+                    forms.map((form) => (
+                      <button
+                        key={form.id}
+                        type="button"
+                        aria-pressed={selectedForm?.id === form.id}
+                        onClick={() => openForm(form)}
+                        className={`document-studio-list-item ${selectedForm?.id === form.id ? "is-current" : ""}`}
+                      >
+                        <div className="document-studio-list-icon type-form"><ClipboardList size={16} /></div>
+                        <span>
+                          <strong>{form.title || "Untitled form"}</strong>
+                          <small>{form.schema.questions.length} questions · {form.shareActive ? "Shared" : "Draft"}</small>
+                        </span>
+                        <em>{form.responseCount}</em>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="document-studio-library-empty">
+                      <ClipboardList size={20} />
+                      <strong>No forms yet</strong>
+                      <span>Create your first form to begin collecting responses.</span>
+                    </div>
+                  )}
+                </div>
+              </aside>
+
+              <div className="document-studio-workspace">
+                {(!draft && !activeResponseForm) ? (
+                  <div className="document-studio-welcome">
+                    <span className="document-studio-welcome-mark"><ClipboardList size={23} /></span>
+                    <p className="eyebrow">YOUR WORKSPACE, ORGANIZED</p>
+                    <h2>Good questions<br />make better work.</h2>
+                    <p>Select a form from your library to edit it or review its responses. New forms are easy to create and ready to share with your team.</p>
+                    <div className="document-studio-welcome-note">
+                      <CheckCircle2 size={15} />
+                      <span>Responses stay connected to this business workspace.</span>
+                    </div>
+                  </div>
+                ) : (
+                  <section className="document-studio-editor">
+                    <div className="document-editor-topbar">
+                      <div className="workspace-form-editor-controls">
+                        <button type="button" className="document-back-button" onClick={closeForm}>
+                          <ArrowLeft size={14} /> Form library
+                        </button>
+                        <button
+                          type="button"
+                          className="document-editor-close-mobile"
+                          aria-label="Close form"
+                          onClick={closeForm}
+                        >
+                          <X size={18} />
+                        </button>
+                        {activeResponseForm && activePanel === "RESPONSES" && (
+                          <span className={`workspace-form-status ${activeResponseForm.shareActive ? "is-shared" : ""}`}>
+                            <span />
+                            {activeResponseForm.shareActive ? "Shared" : "Draft"}
+                          </span>
+                        )}
+                      </div>
+                      <div className="workspace-form-actions">
+                        {activeResponseForm && (
+                          <>
+                            {activePanel === "EDITOR" ? (
+                              <button type="button" onClick={openResponses} className="document-secondary-button">
+                                <Eye size={14} /> Responses
+                                <span>{activeResponseForm.responseCount}</span>
+                              </button>
+                            ) : (
+                              <button type="button" onClick={() => setActivePanel("EDITOR")} className="document-secondary-button">
+                                Edit form
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => share.mutate(activeResponseForm.id)}
+                              disabled={share.isPending}
+                              className="document-primary-button"
+                            >
+                              <Link2 size={14} /> {share.isPending ? "Sharing…" : "Share"}
+                            </button>
+                            {activeResponseForm.shareActive && (
+                              <button
+                                type="button"
+                                onClick={() => revoke.mutate(activeResponseForm.id)}
+                                disabled={revoke.isPending}
+                                className="document-secondary-button"
+                              >
+                                {revoke.isPending ? "Disabling…" : "Disable link"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm(`Delete “${activeResponseForm.title}” and its responses?`)) {
+                                  remove.mutate(activeResponseForm.id);
+                                }
+                              }}
+                              disabled={remove.isPending}
+                              aria-label={`Delete ${activeResponseForm.title}`}
+                              className="document-icon-button workspace-form-delete"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {message && <p role="status" className="document-studio-notice">{message}</p>}
+                    {error && activePanel === "RESPONSES" && <p role="alert" className="form-alert workspace-forms-alert">{error}</p>}
+                    {shareLink && (
+                      <div className="document-share-link workspace-form-share-link">
+                        <div className="document-share-link-head">
+                          <Link2 size={15} />
+                          <strong>Your form is ready to share</strong>
+                          <span>Anyone with this link can respond</span>
+                        </div>
+                        <div>
+                          <input readOnly aria-label="Public form link" value={shareLink} />
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard.writeText(shareLink).then(
+                              () => setMessage("Form link copied."),
+                              () => setError("Clipboard access is unavailable. Select and copy the link."),
+                            )}
+                            className="document-secondary-button"
+                          >
+                            Copy link
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {activePanel === "EDITOR" && draft ? (
+                      <form onSubmit={submit} className="document-editor-body workspace-form-editor">
+                        <div className="document-editor-intro">
+                          <span className="document-studio-type-icon type-form"><ClipboardList size={19} /></span>
+                          <div>
+                            <p className="document-studio-section-kicker">FORM BUILDER</p>
+                            <h2>{draft.id ? "Edit your form" : "Create a new form"}</h2>
+                            <p>Keep it clear, relevant, and easy to complete.</p>
+                          </div>
+                        </div>
+                        <label className="document-editor-field document-title-field">
+                          <span>Form title</span>
+                          <input
+                            required
+                            maxLength={160}
+                            value={draft.title}
+                            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                            placeholder="e.g. Team feedback"
+                          />
+                        </label>
+                        <label className="document-editor-field">
+                          <span>Description <small>Optional introduction for respondents</small></span>
+                          <textarea
+                            maxLength={1000}
+                            value={draft.description}
+                            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                            rows={3}
+                            placeholder="What should people know before they begin?"
+                          />
+                        </label>
+
+                        <div className="form-question-editor">
+                          <div className="form-question-heading">
+                            <div>
+                              <p className="eyebrow">FORM CONTENT</p>
+                              <h3>Questions</h3>
+                            </div>
+                            <span>{draft.questions.length} {draft.questions.length === 1 ? "question" : "questions"}</span>
+                          </div>
+                          {draft.questions.map((question, index) => (
+                            <article key={question.id} className="form-question-card workspace-form-question">
+                              <div className="form-question-card-top">
+                                <span className="workspace-form-question-number">{String(index + 1).padStart(2, "0")}</span>
+                                <strong>Question {index + 1}</strong>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove question ${index + 1}`}
+                                  onClick={() => setDraft({
+                                    ...draft,
+                                    questions: draft.questions.filter((_, itemIndex) => itemIndex !== index),
+                                  })}
+                                  className="document-icon-button"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                              <input
+                                value={question.prompt}
+                                maxLength={500}
+                                onChange={(event) => updateQuestion(index, { prompt: event.target.value })}
+                                placeholder="What would you like to ask?"
+                                aria-label={`Question ${index + 1} prompt`}
+                              />
+                              <div className="workspace-form-question-options">
+                                <select
+                                  value={question.type}
+                                  onChange={(event) => updateQuestion(index, {
+                                    type: event.target.value as FormQuestionType,
+                                    choicesText: "",
+                                  })}
+                                  aria-label={`Question ${index + 1} type`}
+                                >
+                                  {questionTypes.map((type) => (
+                                    <option key={type.value} value={type.value}>{type.label}</option>
+                                  ))}
+                                </select>
+                                <label>
+                                  <input
+                                    type="checkbox"
+                                    checked={question.required}
+                                    onChange={(event) => updateQuestion(index, { required: event.target.checked })}
+                                  />
+                                  Required
+                                </label>
+                              </div>
+                              {(question.type === "MULTIPLE_CHOICE" || question.type === "CHECKBOXES") && (
+                                <label className="document-editor-field workspace-form-options">
+                                  <span>Answer options <small>One per line</small></span>
+                                  <textarea
+                                    value={question.choicesText}
+                                    onChange={(event) => updateQuestion(index, { choicesText: event.target.value })}
+                                    rows={3}
+                                  />
+                                </label>
+                              )}
+                            </article>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setDraft({ ...draft, questions: [...draft.questions, freshQuestion()] })}
+                            className="workspace-form-add-question"
+                          >
+                            <Plus size={15} /> Add a question
+                          </button>
+                        </div>
+
+                        {error && <p role="alert" className="form-alert">{error}</p>}
+                        <div className="document-editor-actions">
+                          <button type="button" onClick={closeForm} className="document-secondary-button">Cancel</button>
+                          <button type="submit" disabled={save.isPending} className="document-primary-button">
+                            {save.isPending && <LoaderCircle size={14} className="document-spin" />}
+                            {save.isPending ? "Saving…" : "Save form"}
+                          </button>
+                        </div>
+                      </form>
+                    ) : activePanel === "RESPONSES" && activeResponseForm ? (
+                      <div className="form-response-panel">
+                        <div className="document-editor-intro">
+                          <span className="document-studio-type-icon type-form"><Eye size={19} /></span>
+                          <div>
+                            <p className="document-studio-section-kicker">FORM RESULTS</p>
+                            <h2>{activeResponseForm.title}</h2>
+                            <p>Responses collected in {workspace.name}.</p>
+                          </div>
+                        </div>
+                        <div className="form-response-summary">
+                          <span><ClipboardList size={19} /></span>
+                          <div>
+                            <strong>{responsesQuery.data?.length ?? activeResponseForm.responseCount}</strong>
+                            <p>Total responses</p>
+                          </div>
+                        </div>
+                        {responsesQuery.isPending ? (
+                          <div className="workspace-form-loading"><LoaderCircle size={19} className="document-spin" /><span>Loading responses…</span></div>
+                        ) : responsesQuery.isError ? (
+                          <div role="alert" className="document-studio-error">
+                            <p>{responsesQuery.error.message}</p>
+                            <button type="button" onClick={() => void responsesQuery.refetch()}>Try again</button>
+                          </div>
+                        ) : responsesQuery.data?.length ? (
+                          <div className="workspace-form-response-list">
+                            {responsesQuery.data.map((response, index) => (
+                              <article key={response.id} className="form-response-card">
+                                <header>
+                                  <span className="form-response-index">{String(index + 1).padStart(2, "0")}</span>
+                                  <div>
+                                    <strong>{response.respondentName}</strong>
+                                    <small>{response.respondentEmail}</small>
+                                  </div>
+                                  <time>{new Intl.DateTimeFormat(undefined, {
+                                    dateStyle: "medium",
+                                    timeStyle: "short",
+                                  }).format(new Date(response.submittedAt))}</time>
+                                </header>
+                                <dl>
+                                  {activeResponseForm.schema.questions.map((question) => (
+                                    <div key={question.id}>
+                                      <dt>{question.prompt}</dt>
+                                      <dd>{question.type === "FILE_UPLOAD" && response.answers[question.id]
+                                        ? "File attached"
+                                        : formatAnswer(response.answers[question.id])}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              </article>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="form-response-empty">
+                            <Eye size={19} />
+                            <strong>No responses yet</strong>
+                            <span>When someone submits this form, their answers will appear here.</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                  </section>
+                )}
+              </div>
+            </section>
+          </>
+        )}
       </main>
     </PageShell>
   );

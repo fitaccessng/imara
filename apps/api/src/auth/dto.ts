@@ -51,6 +51,22 @@ export class GoogleSignInDto {
   @MinLength(1)
   @MaxLength(8192)
   idToken!: string;
+
+  @IsOptional()
+  @IsIn(['PERSONAL', 'BUSINESS'])
+  accountType?: 'PERSONAL' | 'BUSINESS';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  workspaceName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(32)
+  @Matches(/^[A-Za-z0-9]+$/)
+  referralCode?: string;
 }
 
 export class EmailDto {

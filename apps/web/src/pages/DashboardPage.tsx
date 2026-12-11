@@ -99,7 +99,6 @@ const businessTools = [
   { title: "Business workspace", path: "/workspace", icon: Building2 },
   { title: "Shared notes", path: "/workspace/notes", icon: NotebookPen },
   { title: "Shared tasks", path: "/workspace/tasks", icon: ListTodo },
-  { title: "Forms", path: "/workspace/forms", icon: ClipboardCheck },
   { title: "Shared files", path: "/workspace", icon: FileText },
   { title: "Team calendar", path: "/workspace/calendar", icon: CalendarDays },
   { title: "Private files", path: "/workspace/file-deliveries", icon: LockKeyhole },

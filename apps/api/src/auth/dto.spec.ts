@@ -62,13 +62,28 @@ describe('registration password validation', () => {
 
   describe('Google sign-in DTO validation', () => {
     it('accepts a bounded ID token and rejects empty or oversized values', async () => {
-      const valid = Object.assign(new GoogleSignInDto(), { idToken: 'a'.repeat(100) });
+      const valid = Object.assign(new GoogleSignInDto(), {
+        idToken: 'a'.repeat(100),
+        accountType: 'BUSINESS',
+        workspaceName: 'A workspace',
+        referralCode: 'AMB123ABC',
+      });
       const empty = Object.assign(new GoogleSignInDto(), { idToken: '' });
       const oversized = Object.assign(new GoogleSignInDto(), { idToken: 'a'.repeat(8193) });
+      const invalidAccountType = Object.assign(new GoogleSignInDto(), {
+        idToken: 'token',
+        accountType: 'ADMIN',
+      });
+      const invalidReferralCode = Object.assign(new GoogleSignInDto(), {
+        idToken: 'token',
+        referralCode: 'not valid',
+      });
 
       await expect(validate(valid)).resolves.toHaveLength(0);
       await expect(validate(empty)).resolves.not.toHaveLength(0);
       await expect(validate(oversized)).resolves.not.toHaveLength(0);
+      await expect(validate(invalidAccountType)).resolves.not.toHaveLength(0);
+      await expect(validate(invalidReferralCode)).resolves.not.toHaveLength(0);
     });
   });
 

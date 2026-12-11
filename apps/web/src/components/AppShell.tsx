@@ -10,7 +10,6 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   ClipboardCheck,
-  ClipboardList,
   CreditCard,
   Files,
   LayoutDashboard,
@@ -433,7 +432,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (typeof historyIndex === "number" && historyIndex > 0) navigate(-1);
     else navigate("/dashboard");
   }
-  const pageTitle = pathname === "/favorites" || pathname === "/starred" ? "Favourites" : pathname === "/backup" ? "Backup & Recovery" : pathname === "/trash" ? "Recycle Bin" : pathname.startsWith("/settings") ? "Account settings" : pathname.startsWith("/scanner") ? "Document scanner" : pathname === "/calendar" ? "Calendar" : pathname === "/workspace/calendar" ? "Shared calendar" : pathname === "/notes" ? "IMARA Notes" : pathname === "/workspace/notes" ? "Shared notes" : pathname === "/tasks" ? "IMARA Tasks" : pathname === "/workspace/tasks" ? "Shared tasks" : pathname === "/meetings" ? "Meeting Room" : pathname === "/workspace/meetings" ? "Shared meetings" : pathname === "/workspace/forms" ? "Workspace forms" : pathname === "/workspace/file-deliveries" ? "Private files" : pathname === "/file-requests" ? "Request files" : pathname === "/documents" ? "Forms & documents" : pathname === "/document-tools" ? "Convert Files" : pathname.startsWith("/files") ? "Your files" : pathname.startsWith("/events") ? "Events" : pathname.startsWith("/workspace/chat") ? "Team chat" : pathname.startsWith("/workspace/signatures") ? "Signatures" : pathname.startsWith("/workspace/approvals") ? "Approvals" : pathname.startsWith("/workspace/reminders") ? "Reminders" : pathname.startsWith("/workspace/team/invite") ? "Invite a teammate" : pathname.startsWith("/workspace/team") ? "Your team" : pathname.startsWith("/workspace/invitations") ? "Invitations" : pathname.startsWith("/workspace/activity") ? "Activity" : pathname.startsWith("/workspace/roles") ? "Workspace roles" : pathname === "/workspace" && !businessWorkspace ? "Set up workspace" : isBusinessPage ? "Shared files" : "Overview";
+  const pageTitle = pathname === "/favorites" || pathname === "/starred" ? "Favourites" : pathname === "/backup" ? "Backup & Recovery" : pathname === "/trash" ? "Recycle Bin" : pathname.startsWith("/settings") ? "Account settings" : pathname.startsWith("/scanner") ? "Document scanner" : pathname === "/calendar" ? "Calendar" : pathname === "/workspace/calendar" ? "Shared calendar" : pathname === "/notes" ? "IMARA Notes" : pathname === "/workspace/notes" ? "Shared notes" : pathname === "/tasks" ? "IMARA Tasks" : pathname === "/workspace/tasks" ? "Shared tasks" : pathname === "/meetings" ? "Meeting Room" : pathname === "/workspace/meetings" ? "Shared meetings" : pathname === "/workspace/file-deliveries" ? "Private files" : pathname === "/file-requests" ? "Request files" : pathname === "/documents" ? "Forms & documents" : pathname === "/document-tools" ? "Convert Files" : pathname.startsWith("/files") ? "Your files" : pathname.startsWith("/events") ? "Events" : pathname.startsWith("/workspace/chat") ? "Team chat" : pathname.startsWith("/workspace/signatures") ? "Signatures" : pathname.startsWith("/workspace/approvals") ? "Approvals" : pathname.startsWith("/workspace/reminders") ? "Reminders" : pathname.startsWith("/workspace/team/invite") ? "Invite a teammate" : pathname.startsWith("/workspace/team") ? "Your team" : pathname.startsWith("/workspace/invitations") ? "Invitations" : pathname.startsWith("/workspace/activity") ? "Activity" : pathname.startsWith("/workspace/roles") ? "Workspace roles" : pathname === "/workspace" && !businessWorkspace ? "Set up workspace" : isBusinessPage ? "Shared files" : "Overview";
   const workspaceName = isBusinessPage ? businessWorkspace?.name ?? "Business space" : "Personal space";
   const renderNotificationControl = () => (
     <div className="notification-wrap">
@@ -558,9 +557,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to={businessHref("/workspace/tasks")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
               <ListTodo size={17} strokeWidth={1.8} /><span>Shared tasks</span>
-            </NavLink>
-            <NavLink to={businessHref("/workspace/forms")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
-              <ClipboardList size={17} strokeWidth={1.8} /><span>Forms</span>
             </NavLink>
             <NavLink to={businessHref("/workspace/file-deliveries")} className={({ isActive }) => `nav-link ${isActive && isBusinessPage ? "nav-link-active" : ""}`} onClick={() => setMenuOpen(false)}>
               <Files size={17} strokeWidth={1.8} /><span>Private files</span>

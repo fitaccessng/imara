@@ -112,14 +112,24 @@ describe('AuthController session cookie', () => {
     const response = { cookie } as unknown as Response;
     const controller = new AuthController(auth);
 
-    await expect(controller.google({ idToken: 'google-id-token' } as never, {
+    const googleDto = {
+      idToken: 'google-id-token',
+      accountType: 'BUSINESS' as const,
+      workspaceName: 'Acme',
+      referralCode: 'AMB123ABC',
+    };
+    await expect(controller.google(googleDto as never, {
+      ip: '192.0.2.10',
       get: () => 'Browser/1',
     } as never, response)).resolves.toEqual({
       user: { id: 'user-id', email: 'person@example.com' },
       workspaceId: 'workspace-id',
     });
 
-    expect(auth.signInWithGoogle).toHaveBeenCalledWith('google-id-token', 'Browser/1');
+    expect(auth.signInWithGoogle).toHaveBeenCalledWith({
+      ...googleDto,
+      registrationIp: '192.0.2.10',
+    }, 'Browser/1');
     expect(cookie).toHaveBeenCalledWith('custom_session', 'opaque-session-token', expect.objectContaining({
       httpOnly: true,
       secure: true,
