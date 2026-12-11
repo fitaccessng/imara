@@ -21,6 +21,7 @@ import {
   MessageCircle,
   NotebookPen,
   ShieldCheck,
+  ScanLine,
   Upload,
   WandSparkles,
   Clock3,
@@ -99,6 +100,7 @@ const businessTools = [
   { title: "Business workspace", path: "/workspace", icon: Building2 },
   { title: "Shared notes", path: "/workspace/notes", icon: NotebookPen },
   { title: "Shared tasks", path: "/workspace/tasks", icon: ListTodo },
+  { title: "Scan to My Files", path: "/scanner", icon: ScanLine },
   { title: "Shared files", path: "/workspace", icon: FileText },
   { title: "Team calendar", path: "/workspace/calendar", icon: CalendarDays },
   { title: "Private files", path: "/workspace/file-deliveries", icon: LockKeyhole },
@@ -116,7 +118,8 @@ function DashboardBusinessTools({ workspace }: { workspace: Workspace }) {
         {businessTools.map(({ title, path, icon: Icon }) => (
           <Link
             key={path}
-            to={workspaceHref(path, workspace.id)}
+            to={path === "/scanner" ? path : workspaceHref(path, workspace.id)}
+            title={path === "/scanner" ? "Scans are saved to your personal My Files." : undefined}
             className="dashboard-business-tool group flex min-w-0 items-center gap-2.5 rounded-xl border border-[#E8EFE9] bg-[#F8FBF8] p-3 transition hover:border-[#B9DCC1] hover:bg-[#F1F9F3] sm:p-3.5"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EAF7ED] text-[#168D34]">
@@ -141,6 +144,14 @@ const quickTools = [
     iconBg: "bg-[#EEF3FF]",
     iconColor: "text-[#5278D9]",
     to: "/files",
+  },
+  {
+    title: "Scan document",
+    description: "Scan and save to My Files",
+    icon: ScanLine,
+    iconBg: "bg-[#EAF7ED]",
+    iconColor: "text-[#20AD43]",
+    to: "/scanner",
   },
   {
     title: "IMARA Notes",
