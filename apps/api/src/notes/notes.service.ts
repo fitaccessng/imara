@@ -43,7 +43,12 @@ export class NotesService {
     };
   }
 
-  private validateTaskValues(status: unknown, progress: unknown, urgency?: unknown) {
+  private validateTaskValues(
+    status: unknown,
+    progress: unknown,
+    urgency?: unknown,
+    emailReminderEnabled?: unknown,
+  ) {
     if (status !== undefined && !Object.values(PersonalTaskStatus).includes(status as PersonalTaskStatus)) {
       throw new BadRequestException('Task status is invalid');
     }
@@ -52,6 +57,9 @@ export class NotesService {
     }
     if (progress !== undefined && (!Number.isInteger(progress) || (progress as number) < 0 || (progress as number) > 100)) {
       throw new BadRequestException('Task progress must be an integer from 0 to 100');
+    }
+    if (emailReminderEnabled !== undefined && typeof emailReminderEnabled !== 'boolean') {
+      throw new BadRequestException('Task email reminder preference must be a boolean');
     }
   }
 
@@ -199,7 +207,7 @@ export class NotesService {
   }
 
   async createTask(userId: string, dto: CreatePersonalTaskDto) {
-    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency, dto.emailReminderEnabled);
     const fileIds = await this.assertPersonalFiles(userId, dto.fileIds);
     return this.prisma.$transaction(async (tx) => {
       const task = await tx.personalTask.create({
@@ -208,6 +216,7 @@ export class NotesService {
           description: dto.description?.trim() || null,
           status: dto.status, urgency: dto.urgency ?? TaskUrgency.NORMAL, progress: dto.progress,
           dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
+          emailReminderEnabled: dto.emailReminderEnabled ?? false,
         },
       });
       if (fileIds.length) {
@@ -221,7 +230,7 @@ export class NotesService {
 
   async updateTask(userId: string, id: string, dto: UpdatePersonalTaskDto) {
     if (!Object.keys(dto).length) throw new BadRequestException('At least one task field must be provided');
-    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency, dto.emailReminderEnabled);
     const fileIds = dto.fileIds === undefined ? undefined : await this.assertPersonalFiles(userId, dto.fileIds);
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.personalTask.updateMany({
@@ -233,6 +242,7 @@ export class NotesService {
           ...(dto.urgency !== undefined ? { urgency: dto.urgency } : {}),
           ...(dto.progress !== undefined ? { progress: dto.progress } : {}),
           ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt ? new Date(dto.dueAt) : null } : {}),
+          ...(dto.emailReminderEnabled !== undefined ? { emailReminderEnabled: dto.emailReminderEnabled } : {}),
         },
       });
       if (!updated.count) throw new NotFoundException('Task not found');

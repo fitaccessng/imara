@@ -561,6 +561,14 @@ export function NotesPage({ shared = false }: { shared?: boolean }) {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={startNote}
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#09294b] px-3.5 text-xs font-semibold text-white transition hover:bg-[#0A192F]"
+                >
+                  <Plus size={14} />
+                  <span>Create a note</span>
+                </button>
                 {shared && workspaces.length > 1 && (
                   <label className="inline-flex shrink-0 items-center gap-2 text-xs font-medium text-slate-600">
                     <span className="sr-only">Workspace</span>

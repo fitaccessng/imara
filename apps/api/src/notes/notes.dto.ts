@@ -112,6 +112,10 @@ export class CreatePersonalTaskDto {
   @IsDateString()
   dueAt?: string | null;
 
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  emailReminderEnabled?: boolean;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
@@ -150,6 +154,10 @@ export class UpdatePersonalTaskDto {
   @IsOptional()
   @IsDateString()
   dueAt?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  emailReminderEnabled?: boolean;
 
   @IsOptional()
   @IsArray()

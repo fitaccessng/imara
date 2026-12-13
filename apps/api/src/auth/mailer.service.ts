@@ -262,6 +262,25 @@ export class MailerService implements OnModuleDestroy {
     );
   }
 
+  async sendTaskDueReminder(
+    to: string,
+    title: string,
+    body: string,
+    dueAt: Date,
+    taskUrl: URL,
+  ): Promise<void> {
+    const safeTitle = title.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 160);
+    const safeBody = body.replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
+    await this.deliver(
+      to,
+      `IMARA task due soon: ${safeTitle}`,
+      `This task is due soon.\n\nDue at: ${dueAt.toISOString()}${safeBody ? `\n\n${safeBody}` : ''}\n\nOpen the task: ${taskUrl.toString()}`,
+      taskUrl,
+      true,
+      true,
+    );
+  }
+
   async sendCalendarEventReminderEmail(
     to: string,
     title: string,

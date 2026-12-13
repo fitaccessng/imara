@@ -29,6 +29,7 @@ type TaskDraft = {
   urgency: TaskUrgency;
   progress: number;
   dueAt: string;
+  emailReminderEnabled: boolean;
   assigneeUserId: string;
   fileIds: string[];
 };
@@ -110,6 +111,7 @@ function emptyDraft(): TaskDraft {
     urgency: "NORMAL",
     progress: 0,
     dueAt: "",
+    emailReminderEnabled: false,
     assigneeUserId: "",
     fileIds: [],
   };
@@ -174,6 +176,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
         urgency: value.urgency,
         progress: value.progress,
         dueAt: value.dueAt ? new Date(value.dueAt).toISOString() : null,
+        emailReminderEnabled: value.emailReminderEnabled,
         fileIds: value.fileIds,
         ...(shared ? { assigneeUserId: value.assigneeUserId || null } : {}),
       };
@@ -227,6 +230,7 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
       urgency: task.urgency,
       progress: task.progress,
       dueAt: localDate(task.dueAt),
+      emailReminderEnabled: task.emailReminderEnabled,
       assigneeUserId: activeMembers.find((member) => member.user.id === task.assignee?.user.id)?.user.id ?? "",
       fileIds: task.attachments.map(({ fileId }) => fileId),
     });
@@ -655,6 +659,24 @@ export function TasksPage({ shared = false }: { shared?: boolean }) {
                       onChange={(event) => setDraft({ ...draft, dueAt: event.target.value })}
                       className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 text-sm text-slate-900 transition focus:border-[#09294b] focus:bg-white focus:outline-none"
                     />
+                  </label>
+
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 text-sm text-[#09294b]">
+                    <input
+                      type="checkbox"
+                      checked={draft.emailReminderEnabled}
+                      onChange={(event) =>
+                        setDraft({ ...draft, emailReminderEnabled: event.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#20ad43]"
+                    />
+                    <span>
+                      <span className="block font-medium">Email reminder</span>
+                      <span className="mt-0.5 block text-xs font-normal text-slate-500">
+                        Send when the deadline is within 15 minutes
+                        {shared ? " to the assignee, or the creator if unassigned" : " to your account email"}.
+                      </span>
+                    </span>
                   </label>
 
                   <label className="block text-sm font-medium text-[#09294b]">

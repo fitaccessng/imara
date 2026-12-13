@@ -22,6 +22,7 @@ export interface Task {
   urgency: TaskUrgency;
   progress: number;
   dueAt: string | null;
+  emailReminderEnabled: boolean;
   assignee?: { user: { id: string; name: string; email: string } } | null;
   attachments: ProductivityAttachment[];
 }

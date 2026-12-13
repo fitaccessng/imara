@@ -306,6 +306,38 @@ describe('MailerService local console delivery', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it('sends task due reminders through SMTP with the task deadline and destination link', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.EMAIL_DELIVERY = 'smtp';
+    process.env.SMTP_HOST = 'smtp.example.com';
+    process.env.SMTP_PORT = '587';
+    process.env.SMTP_USER = 'smtp-user';
+    process.env.SMTP_PASSWORD = 'smtp-password';
+    process.env.SMTP_FROM = 'IMARA <noreply@example.com>';
+    const sendMail = jest.fn().mockResolvedValue({ accepted: ['person@example.com'], rejected: [] });
+    jest.mocked(nodemailer.createTransport).mockReturnValue({ sendMail } as never);
+    const taskUrl = new URL('https://useimara.space/tasks');
+    const dueAt = new Date('2026-01-01T10:15:00.000Z');
+
+    await mailer.sendTaskDueReminder(
+      'person@example.com',
+      'Review report',
+      'Check the final numbers',
+      dueAt,
+      taskUrl,
+    );
+
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      from: 'IMARA <noreply@example.com>',
+      to: 'person@example.com',
+      subject: 'IMARA task due soon: Review report',
+      text: expect.stringContaining(`${dueAt.toISOString()}`),
+    }));
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining(taskUrl.toString()),
+    }));
+  });
+
   it('sends file attachments from the configured SMTP address using a sanitized workspace display name', async () => {
     process.env.SMTP_HOST = 'smtp.example.com';
     process.env.SMTP_PORT = '587';

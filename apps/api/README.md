@@ -102,13 +102,17 @@ Personal notes are private to the authenticated user:
   `mimeType`, decimal-string `sizeBytes`); object keys are never returned.
 - Personal tasks use `GET/POST /api/v1/tasks` and
   `PATCH/DELETE /api/v1/tasks/:id`. Create accepts `{title,description?,status?,
-  progress?,dueAt?,fileIds?}`; update accepts any of those fields. Status is
+  progress?,dueAt?,emailReminderEnabled?,fileIds?}`; update accepts any of those fields. Status is
   `TODO`, `IN_PROGRESS`, `BLOCKED`, or `DONE`; progress is an integer from 0
   through 100. `dueAt` is an ISO date-time or `null` to clear it. As with notes,
   `fileIds` replaces attachments only when supplied, and attachments must be
   ready, nondeleted personal files owned by the caller. Lists order by due date,
   then most recently updated. Task responses include the same safe attachment
-  metadata.
+  metadata. Set `emailReminderEnabled` to `true` to send an SMTP reminder when
+  the task is within 15 minutes of its deadline; personal-task reminders go to
+  the owner's email address. Workspace tasks use the same option and send to
+  the assignee, or the task creator when unassigned. Reminders are opt-in and
+  require the API's SMTP settings.
 - `GET /api/v1/insights/weekly` reports personal files created in the rolling
   seven-day window, unrevoked file-request links, and ready personal files
   expiring today through 30 days from today.

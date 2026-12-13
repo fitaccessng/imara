@@ -1,18 +1,24 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
   ApprovalRequestStatus,
+  PersonalTaskStatus,
   PlatformAnnouncementEmailStatus,
   Prisma,
   ReminderDeliveryStatus,
   ReminderRecurrence,
   SignatureRequestStatus,
   SignatureSignerStatus,
+  TaskEmailReminderStatus,
+  WorkspaceTaskStatus,
 } from '@prisma/client';
 import { MailerService } from '../auth/mailer.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const BATCH_SIZE = 25;
 const STALE_DELIVERY_MS = 15 * 60 * 1000;
+const TASK_EMAIL_REMINDER_LEAD_MS = 15 * 60 * 1000;
+const TASK_EMAIL_REMINDER_RETRY_MS = 30 * 1000;
+const TASK_EMAIL_REMINDER_MAX_ATTEMPTS = 5;
 const OPEN_APPROVAL_STATUSES = [
   ApprovalRequestStatus.IN_PROGRESS,
   ApprovalRequestStatus.CHANGES_REQUESTED,
@@ -120,8 +126,10 @@ export class ReminderDeliveryWorker implements OnModuleInit, OnModuleDestroy {
     try {
       await this.requeueStaleDeliveries();
       await this.queueDueReminders();
+      await this.queueUpcomingTaskEmailReminders();
       await this.deliverInApp();
       await this.deliverEmails();
+      await this.deliverTaskEmails();
     } finally {
       this.running = false;
     }
@@ -302,6 +310,206 @@ export class ReminderDeliveryWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async queueUpcomingTaskEmailReminders(): Promise<void> {
+    const now = new Date();
+    const dueBefore = new Date(now.getTime() + TASK_EMAIL_REMINDER_LEAD_MS);
+    let personalCursor: { id: string } | undefined;
+    while (true) {
+      const personalTasks = await this.prisma.personalTask.findMany({
+        where: {
+          dueAt: { gt: now, lte: dueBefore },
+          emailReminderEnabled: true,
+          status: { not: PersonalTaskStatus.DONE },
+        },
+        select: { id: true, dueAt: true },
+        take: BATCH_SIZE,
+        orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
+        ...(personalCursor ? { cursor: personalCursor, skip: 1 } : {}),
+      });
+      const deliveries = personalTasks.flatMap((task) =>
+        task.dueAt ? [{ taskId: task.id, scheduledFor: task.dueAt }] : [],
+      );
+      if (deliveries.length) {
+        await this.prisma.personalTaskEmailReminderDelivery.createMany({
+          data: deliveries,
+          skipDuplicates: true,
+        });
+      }
+      if (personalTasks.length < BATCH_SIZE) break;
+      personalCursor = { id: personalTasks[personalTasks.length - 1].id };
+    }
+
+    let workspaceCursor: { id: string } | undefined;
+    while (true) {
+      const workspaceTasks = await this.prisma.workspaceTask.findMany({
+        where: {
+          dueAt: { gt: now, lte: dueBefore },
+          emailReminderEnabled: true,
+          status: { not: WorkspaceTaskStatus.DONE },
+        },
+        select: { id: true, dueAt: true },
+        take: BATCH_SIZE,
+        orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
+        ...(workspaceCursor ? { cursor: workspaceCursor, skip: 1 } : {}),
+      });
+      const deliveries = workspaceTasks.flatMap((task) =>
+        task.dueAt ? [{ taskId: task.id, scheduledFor: task.dueAt }] : [],
+      );
+      if (deliveries.length) {
+        await this.prisma.workspaceTaskEmailReminderDelivery.createMany({
+          data: deliveries,
+          skipDuplicates: true,
+        });
+      }
+      if (workspaceTasks.length < BATCH_SIZE) break;
+      workspaceCursor = { id: workspaceTasks[workspaceTasks.length - 1].id };
+    }
+  }
+
+  private async deliverTaskEmails(): Promise<void> {
+    await Promise.all([
+      this.deliverPersonalTaskEmails(),
+      this.deliverWorkspaceTaskEmails(),
+    ]);
+  }
+
+  private async deliverPersonalTaskEmails(): Promise<void> {
+    const deliveries = await this.prisma.personalTaskEmailReminderDelivery.findMany({
+      where: { status: TaskEmailReminderStatus.PENDING },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: BATCH_SIZE,
+      include: {
+        task: {
+          include: {
+            user: { select: { email: true } },
+          },
+        },
+      },
+    });
+
+    for (const delivery of deliveries) {
+      const claimed = await this.prisma.personalTaskEmailReminderDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          status: TaskEmailReminderStatus.PENDING,
+          task: {
+            is: {
+              dueAt: delivery.scheduledFor,
+              emailReminderEnabled: true,
+              status: { not: PersonalTaskStatus.DONE },
+            },
+          },
+        },
+        data: { status: TaskEmailReminderStatus.SENDING, attempts: { increment: 1 } },
+      });
+      if (!claimed.count) {
+        await this.prisma.personalTaskEmailReminderDelivery.updateMany({
+          where: { id: delivery.id, status: TaskEmailReminderStatus.PENDING },
+          data: {
+            status: TaskEmailReminderStatus.CANCELLED,
+            lastError: 'Task is no longer eligible for an email reminder',
+          },
+        });
+        continue;
+      }
+
+      try {
+        if (!this.mailer.isSmtpConfigured()) throw new Error('SMTP is not configured');
+        const taskUrl = new URL('/tasks', process.env.FRONTEND_URL ?? 'http://localhost:5173');
+        await this.mailer.sendTaskDueReminder(
+          delivery.task.user.email,
+          delivery.task.title,
+          delivery.task.description ?? '',
+          delivery.scheduledFor,
+          taskUrl,
+        );
+        await this.prisma.personalTaskEmailReminderDelivery.update({
+          where: { id: delivery.id },
+          data: { status: TaskEmailReminderStatus.SENT, sentAt: new Date(), lastError: null },
+        });
+      } catch (error) {
+        await this.prisma.personalTaskEmailReminderDelivery.update({
+          where: { id: delivery.id },
+          data: {
+            status: TaskEmailReminderStatus.FAILED,
+            lastError: error instanceof Error ? error.message.slice(0, 255) : 'Task email delivery failed',
+          },
+        });
+        this.logger.warn(`Personal task email reminder failed for record ${delivery.id}`);
+      }
+    }
+  }
+
+  private async deliverWorkspaceTaskEmails(): Promise<void> {
+    const deliveries = await this.prisma.workspaceTaskEmailReminderDelivery.findMany({
+      where: { status: TaskEmailReminderStatus.PENDING },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: BATCH_SIZE,
+      include: {
+        task: {
+          include: {
+            assignee: { select: { user: { select: { email: true } } } },
+            creator: { select: { email: true } },
+          },
+        },
+      },
+    });
+
+    for (const delivery of deliveries) {
+      const claimed = await this.prisma.workspaceTaskEmailReminderDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          status: TaskEmailReminderStatus.PENDING,
+          task: {
+            is: {
+              dueAt: delivery.scheduledFor,
+              emailReminderEnabled: true,
+              status: { not: WorkspaceTaskStatus.DONE },
+            },
+          },
+        },
+        data: { status: TaskEmailReminderStatus.SENDING, attempts: { increment: 1 } },
+      });
+      if (!claimed.count) {
+        await this.prisma.workspaceTaskEmailReminderDelivery.updateMany({
+          where: { id: delivery.id, status: TaskEmailReminderStatus.PENDING },
+          data: {
+            status: TaskEmailReminderStatus.CANCELLED,
+            lastError: 'Task is no longer eligible for an email reminder',
+          },
+        });
+        continue;
+      }
+
+      try {
+        if (!this.mailer.isSmtpConfigured()) throw new Error('SMTP is not configured');
+        const recipient = delivery.task.assignee?.user.email ?? delivery.task.creator.email;
+        const taskUrl = new URL('/workspace/tasks', process.env.FRONTEND_URL ?? 'http://localhost:5173');
+        taskUrl.searchParams.set('workspace', delivery.task.workspaceId);
+        await this.mailer.sendTaskDueReminder(
+          recipient,
+          delivery.task.title,
+          delivery.task.description ?? '',
+          delivery.scheduledFor,
+          taskUrl,
+        );
+        await this.prisma.workspaceTaskEmailReminderDelivery.update({
+          where: { id: delivery.id },
+          data: { status: TaskEmailReminderStatus.SENT, sentAt: new Date(), lastError: null },
+        });
+      } catch (error) {
+        await this.prisma.workspaceTaskEmailReminderDelivery.update({
+          where: { id: delivery.id },
+          data: {
+            status: TaskEmailReminderStatus.FAILED,
+            lastError: error instanceof Error ? error.message.slice(0, 255) : 'Task email delivery failed',
+          },
+        });
+        this.logger.warn(`Workspace task email reminder failed for record ${delivery.id}`);
+      }
+    }
+  }
+
   private async requeueStaleDeliveries(): Promise<void> {
     const staleBefore = new Date(Date.now() - STALE_DELIVERY_MS);
     await this.prisma.reminderDelivery.updateMany({
@@ -311,6 +519,43 @@ export class ReminderDeliveryWorker implements OnModuleInit, OnModuleDestroy {
     await this.prisma.reminderDelivery.updateMany({
       where: { emailStatus: PlatformAnnouncementEmailStatus.SENDING, updatedAt: { lt: staleBefore } },
       data: { emailStatus: PlatformAnnouncementEmailStatus.PENDING, lastError: 'A prior email attempt did not finish' },
+    });
+    const retryBefore = new Date(Date.now() - TASK_EMAIL_REMINDER_RETRY_MS);
+    await this.prisma.personalTaskEmailReminderDelivery.updateMany({
+      where: {
+        status: TaskEmailReminderStatus.SENDING,
+        updatedAt: { lt: staleBefore },
+      },
+      data: {
+        status: TaskEmailReminderStatus.PENDING,
+        lastError: 'A prior task email attempt did not finish',
+      },
+    });
+    await this.prisma.personalTaskEmailReminderDelivery.updateMany({
+      where: {
+        status: TaskEmailReminderStatus.FAILED,
+        attempts: { lt: TASK_EMAIL_REMINDER_MAX_ATTEMPTS },
+        updatedAt: { lt: retryBefore },
+      },
+      data: { status: TaskEmailReminderStatus.PENDING },
+    });
+    await this.prisma.workspaceTaskEmailReminderDelivery.updateMany({
+      where: {
+        status: TaskEmailReminderStatus.SENDING,
+        updatedAt: { lt: staleBefore },
+      },
+      data: {
+        status: TaskEmailReminderStatus.PENDING,
+        lastError: 'A prior task email attempt did not finish',
+      },
+    });
+    await this.prisma.workspaceTaskEmailReminderDelivery.updateMany({
+      where: {
+        status: TaskEmailReminderStatus.FAILED,
+        attempts: { lt: TASK_EMAIL_REMINDER_MAX_ATTEMPTS },
+        updatedAt: { lt: retryBefore },
+      },
+      data: { status: TaskEmailReminderStatus.PENDING },
     });
   }
 }

@@ -19,12 +19,35 @@ describe('ReminderDeliveryWorker', () => {
     reminderDelivery: { updateMany: jest.fn(), update: jest.fn(), createMany: jest.fn() },
     notification: { create: jest.fn() },
   };
+  const personalTaskFindMany = jest.fn();
+  const workspaceTaskFindMany = jest.fn();
+  const personalTaskEmailReminderDelivery = {
+    createMany: jest.fn(),
+    findMany: jest.fn(),
+    updateMany: jest.fn(),
+    update: jest.fn(),
+  };
+  const workspaceTaskEmailReminderDelivery = {
+    createMany: jest.fn(),
+    findMany: jest.fn(),
+    updateMany: jest.fn(),
+    update: jest.fn(),
+  };
   const prisma = {
     $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
     reminder: { findMany: jest.fn() },
     reminderDelivery: { updateMany: jest.fn(), findMany: jest.fn() },
+    personalTask: { findMany: personalTaskFindMany },
+    workspaceTask: { findMany: workspaceTaskFindMany },
+    personalTaskEmailReminderDelivery,
+    workspaceTaskEmailReminderDelivery,
   } as unknown as PrismaService;
-  const mailer = { isConfigured: jest.fn(), isSmtpConfigured: jest.fn(), sendReminderEmail: jest.fn() } as unknown as MailerService;
+  const mailer = {
+    isConfigured: jest.fn(),
+    isSmtpConfigured: jest.fn(),
+    sendReminderEmail: jest.fn(),
+    sendTaskDueReminder: jest.fn(),
+  } as unknown as MailerService;
   const worker = new ReminderDeliveryWorker(prisma, mailer);
 
   beforeEach(() => {
@@ -33,6 +56,16 @@ describe('ReminderDeliveryWorker', () => {
     jest.mocked(prisma.reminder.findMany).mockResolvedValue([]);
     jest.mocked(prisma.reminderDelivery.findMany).mockResolvedValue([]);
     jest.mocked(prisma.reminderDelivery.updateMany).mockResolvedValue({ count: 0 });
+    personalTaskFindMany.mockResolvedValue([]);
+    workspaceTaskFindMany.mockResolvedValue([]);
+    personalTaskEmailReminderDelivery.findMany.mockResolvedValue([]);
+    workspaceTaskEmailReminderDelivery.findMany.mockResolvedValue([]);
+    personalTaskEmailReminderDelivery.updateMany.mockResolvedValue({ count: 0 });
+    workspaceTaskEmailReminderDelivery.updateMany.mockResolvedValue({ count: 0 });
+    personalTaskEmailReminderDelivery.createMany.mockResolvedValue({ count: 0 });
+    workspaceTaskEmailReminderDelivery.createMany.mockResolvedValue({ count: 0 });
+    personalTaskEmailReminderDelivery.update.mockResolvedValue({});
+    workspaceTaskEmailReminderDelivery.update.mockResolvedValue({});
     jest.mocked(tx.reminder.updateMany).mockResolvedValue({ count: 1 });
     jest.mocked(tx.reminderDelivery.updateMany).mockResolvedValue({ count: 1 });
     jest.mocked(tx.reminderDelivery.createMany).mockResolvedValue({ count: 1 });
@@ -202,5 +235,83 @@ describe('ReminderDeliveryWorker', () => {
       data: { status: 'SENDING' },
     });
     expect(tx.notification.create).toHaveBeenCalled();
+  });
+
+  it('queues opt-in personal and workspace tasks due within the next 15 minutes', async () => {
+    const dueAt = new Date('2026-01-01T10:15:00.000Z');
+    personalTaskFindMany.mockResolvedValue([{ id: 'personal-task', dueAt }]);
+    workspaceTaskFindMany.mockResolvedValue([{ id: 'workspace-task', dueAt }]);
+
+    await worker.processPending();
+
+    expect(personalTaskEmailReminderDelivery.createMany).toHaveBeenCalledWith({
+      data: [{ taskId: 'personal-task', scheduledFor: dueAt }],
+      skipDuplicates: true,
+    });
+    expect(workspaceTaskEmailReminderDelivery.createMany).toHaveBeenCalledWith({
+      data: [{ taskId: 'workspace-task', scheduledFor: dueAt }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('sends an opted-in personal task reminder through SMTP and marks it sent', async () => {
+    const dueAt = new Date('2026-01-01T10:10:00.000Z');
+    personalTaskEmailReminderDelivery.findMany.mockResolvedValue([{
+      id: 'delivery-id',
+      scheduledFor: dueAt,
+      task: {
+        title: 'Review report',
+        description: 'Check the final numbers',
+        user: { email: 'owner@example.test' },
+      },
+    }]);
+    personalTaskEmailReminderDelivery.updateMany.mockResolvedValue({ count: 1 });
+    jest.mocked(mailer.isSmtpConfigured).mockReturnValue(true);
+
+    await (worker as any).deliverPersonalTaskEmails();
+
+    expect(mailer.sendTaskDueReminder).toHaveBeenCalledWith(
+      'owner@example.test',
+      'Review report',
+      'Check the final numbers',
+      dueAt,
+      expect.any(URL),
+    );
+    const taskUrl = jest.mocked(mailer.sendTaskDueReminder).mock.calls[0][4];
+    expect(taskUrl.pathname).toBe('/tasks');
+    expect(personalTaskEmailReminderDelivery.update).toHaveBeenCalledWith({
+      where: { id: 'delivery-id' },
+      data: { status: 'SENT', sentAt: expect.any(Date), lastError: null },
+    });
+  });
+
+  it('sends workspace task reminders to the assignee or falls back to the creator', async () => {
+    const dueAt = new Date('2026-01-01T10:10:00.000Z');
+    workspaceTaskEmailReminderDelivery.findMany.mockResolvedValue([{
+      id: 'workspace-delivery',
+      scheduledFor: dueAt,
+      task: {
+        title: 'Prepare deck',
+        description: null,
+        workspaceId: 'workspace-id',
+        creator: { email: 'creator@example.test' },
+        assignee: null,
+      },
+    }]);
+    workspaceTaskEmailReminderDelivery.updateMany.mockResolvedValue({ count: 1 });
+    jest.mocked(mailer.isSmtpConfigured).mockReturnValue(true);
+
+    await (worker as any).deliverWorkspaceTaskEmails();
+
+    expect(mailer.sendTaskDueReminder).toHaveBeenCalledWith(
+      'creator@example.test',
+      'Prepare deck',
+      '',
+      dueAt,
+      expect.any(URL),
+    );
+    const url = jest.mocked(mailer.sendTaskDueReminder).mock.calls[0][4];
+    expect(url.pathname).toBe('/workspace/tasks');
+    expect(url.searchParams.get('workspace')).toBe('workspace-id');
   });
 });

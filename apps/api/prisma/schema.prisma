@@ -49,6 +49,14 @@ enum TaskUrgency {
   HIGH
 }
 
+enum TaskEmailReminderStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
 model WorkspaceTask {
   id                 String                    @id @default(uuid()) @db.Uuid
   workspaceId        String                    @db.Uuid
@@ -60,12 +68,14 @@ model WorkspaceTask {
   urgency            TaskUrgency               @default(NORMAL)
   progress           Int                       @default(0)
   dueAt              DateTime?
+  emailReminderEnabled Boolean                   @default(false)
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
   workspace          Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   creator            User                      @relation("WorkspaceTaskCreator", fields: [creatorId], references: [id], onDelete: Cascade)
   assignee           WorkspaceMember?          @relation("WorkspaceTaskAssignee", fields: [workspaceId, assigneeUserId], references: [workspaceId, userId], onDelete: Restrict)
   attachments        WorkspaceTaskAttachment[]
+  emailReminderDeliveries WorkspaceTaskEmailReminderDelivery[]
   calendarEvents     CalendarEvent[]           @relation("CalendarWorkspaceTask")
   meetingActionItems MeetingActionItem[]
 
@@ -74,6 +84,23 @@ model WorkspaceTask {
   @@index([workspaceId, assigneeUserId, status])
   @@index([workspaceId, dueAt, updatedAt(sort: Desc), id])
   @@index([creatorId, createdAt])
+}
+
+model WorkspaceTaskEmailReminderDelivery {
+  id           String                  @id @default(uuid()) @db.Uuid
+  taskId       String                  @db.Uuid
+  scheduledFor DateTime
+  status       TaskEmailReminderStatus @default(PENDING)
+  attempts     Int                     @default(0)
+  lastError    String?                 @db.VarChar(255)
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+  sentAt       DateTime?
+  task         WorkspaceTask           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, scheduledFor])
+  @@index([status, createdAt, id])
+  @@index([status, updatedAt])
 }
 
 model WorkspaceTaskAttachment {
@@ -579,12 +606,14 @@ model PersonalTask {
   urgency            TaskUrgency              @default(NORMAL)
   progress           Int                      @default(0)
   dueAt              DateTime?
+  emailReminderEnabled Boolean                  @default(false)
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
   user               User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   creator            User                     @relation("PersonalTaskCreator", fields: [creatorId], references: [id], onDelete: Cascade)
   assignee           User?                    @relation("PersonalTaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
   attachments        PersonalTaskAttachment[]
+  emailReminderDeliveries PersonalTaskEmailReminderDelivery[]
   calendarEvents     CalendarEvent[]          @relation("CalendarPersonalTask")
   meetingActionItems MeetingActionItem[]
 
@@ -593,6 +622,23 @@ model PersonalTask {
   @@index([userId, updatedAt])
   @@index([userId, dueAt, updatedAt(sort: Desc), id])
   @@index([creatorId, createdAt])
+}
+
+model PersonalTaskEmailReminderDelivery {
+  id           String                  @id @default(uuid()) @db.Uuid
+  taskId       String                  @db.Uuid
+  scheduledFor DateTime
+  status       TaskEmailReminderStatus @default(PENDING)
+  attempts     Int                     @default(0)
+  lastError    String?                 @db.VarChar(255)
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+  sentAt       DateTime?
+  task         PersonalTask            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, scheduledFor])
+  @@index([status, createdAt, id])
+  @@index([status, updatedAt])
 }
 
 model PersonalTaskAttachment {

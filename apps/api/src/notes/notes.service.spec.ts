@@ -192,11 +192,12 @@ describe('NotesService', () => {
 
     const result = await service.createTask('user-a', {
       title: 'Review', status: 'IN_PROGRESS', urgency: 'HIGH', progress: 40,
-      dueAt: date.toISOString(), fileIds: ['file-a'],
+      dueAt: date.toISOString(), emailReminderEnabled: true, fileIds: ['file-a'],
     });
     expect(taskCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        userId: 'user-a', creatorId: 'user-a', status: 'IN_PROGRESS', urgency: 'HIGH', progress: 40, dueAt: date,
+        userId: 'user-a', creatorId: 'user-a', status: 'IN_PROGRESS', urgency: 'HIGH', progress: 40,
+        dueAt: date, emailReminderEnabled: true,
       }),
     }));
     expect(result.attachments[0].file.sizeBytes).toBe('42');

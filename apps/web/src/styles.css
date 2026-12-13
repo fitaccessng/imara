@@ -919,7 +919,7 @@ input, select, textarea { max-width: 100%; }
 
 /* Platform admin console */
 .admin-dashboard { display: grid; min-height: 100vh; grid-template-columns: 238px minmax(0, 1fr); background: #f5f8f6; color: #172b3a; }
-.admin-sidebar { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; border-right: 1px solid #e3eae5; background: #fff; padding: 23px 15px 16px; }
+.admin-sidebar { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; border-right: 1px solid #e3eae5; background: #fff; padding: 23px 15px 16px; }
 .admin-brand-lockup { display: flex; align-items: center; gap: 7px; padding: 0 7px; color: #102b46; font-size: 15px; font-weight: 850; letter-spacing: -.04em; }
 .admin-brand-lockup > .brand-symbol { width: 17px; height: 27px; }
 .admin-brand-lockup > i { margin-left: auto; border: 1px solid #dfe9e2; border-radius: 4px; background: #f5faf6; padding: 3px 5px; color: #168d34; font-size: 7px; font-style: normal; letter-spacing: .08em; }

@@ -25,12 +25,24 @@ describe('ProductivityService', () => {
   const noteDeleteMany = jest.fn();
   const noteAttachmentCreateMany = jest.fn();
   const noteAttachmentDeleteMany = jest.fn();
+  const taskCreate = jest.fn();
+  const taskFindUniqueOrThrow = jest.fn();
+  const taskUpdateMany = jest.fn();
+  const taskFindFirstOrThrow = jest.fn();
+  const taskDeleteMany = jest.fn();
   const tx = {
     workspaceNote: {
       create: noteCreate, findUniqueOrThrow: noteFindUniqueOrThrow,
       findFirstOrThrow: noteFindFirstOrThrow, updateMany: noteUpdateMany,
     },
     workspaceNoteAttachment: { createMany: noteAttachmentCreateMany, deleteMany: noteAttachmentDeleteMany },
+    workspaceTask: {
+      create: taskCreate,
+      findUniqueOrThrow: taskFindUniqueOrThrow,
+      updateMany: taskUpdateMany,
+      findFirstOrThrow: taskFindFirstOrThrow,
+      deleteMany: taskDeleteMany,
+    },
   };
   const prisma = {
     storedFile: { findMany: storedFileFindMany },
@@ -40,6 +52,13 @@ describe('ProductivityService', () => {
       findFirstOrThrow: noteFindFirstOrThrow, updateMany: noteUpdateMany, deleteMany: noteDeleteMany,
     },
     workspaceNoteAttachment: { createMany: noteAttachmentCreateMany, deleteMany: noteAttachmentDeleteMany },
+    workspaceTask: {
+      create: taskCreate,
+      findUniqueOrThrow: taskFindUniqueOrThrow,
+      updateMany: taskUpdateMany,
+      findFirstOrThrow: taskFindFirstOrThrow,
+      deleteMany: taskDeleteMany,
+    },
     $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
   };
   const service = new ProductivityService(
@@ -198,6 +217,33 @@ describe('ProductivityService', () => {
     });
   });
 
+  it('stores the workspace task email reminder preference', async () => {
+    const dueAt = new Date('2026-01-01T10:15:00.000Z');
+    taskCreate.mockResolvedValue({ id: 'task-reminder' });
+    taskFindUniqueOrThrow.mockResolvedValue({
+      id: 'task-reminder',
+      title: 'Prepare report',
+      dueAt,
+      emailReminderEnabled: true,
+      attachments: [],
+    });
+
+    await service.createTask('workspace-a', 'user-a', {
+      title: 'Prepare report',
+      dueAt: dueAt.toISOString(),
+      emailReminderEnabled: true,
+    });
+
+    expect(taskCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        workspaceId: 'workspace-a',
+        creatorId: 'user-a',
+        dueAt,
+        emailReminderEnabled: true,
+      }),
+    }));
+  });
+
   it('rejects empty updates instead of silently touching a task', async () => {
     await expect(service.updateTask('workspace-a', 'user-a', 'task-a', {}))
       .rejects.toBeInstanceOf(BadRequestException);
@@ -212,6 +258,9 @@ describe('ProductivityService', () => {
     })).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.updateTask('workspace-a', 'user-a', 'task-a', {
       urgency: 'URGENT' as never,
+    })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.createTask('workspace-a', 'user-a', {
+      title: 'Bad reminder preference', emailReminderEnabled: 'yes' as never,
     })).rejects.toBeInstanceOf(BadRequestException);
     expect(requireWriteAccess).toHaveBeenCalledWith('workspace-a');
   });

@@ -134,6 +134,10 @@ export class CreateWorkspaceTaskDto extends AttachmentsDto {
   @IsOptional()
   @IsDateString()
   dueAt?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  emailReminderEnabled?: boolean;
 }
 
 export class UpdateWorkspaceTaskDto extends AttachmentsDto {
@@ -171,4 +175,8 @@ export class UpdateWorkspaceTaskDto extends AttachmentsDto {
   @IsOptional()
   @IsDateString()
   dueAt?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  emailReminderEnabled?: boolean;
 }

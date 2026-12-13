@@ -66,7 +66,12 @@ export class ProductivityService {
     return assigneeUserId;
   }
 
-  private validateTaskValues(status: unknown, progress: unknown, urgency?: unknown) {
+  private validateTaskValues(
+    status: unknown,
+    progress: unknown,
+    urgency?: unknown,
+    emailReminderEnabled?: unknown,
+  ) {
     if (status !== undefined && !Object.values(WorkspaceTaskStatus).includes(status as WorkspaceTaskStatus)) {
       throw new BadRequestException('Task status is invalid');
     }
@@ -75,6 +80,9 @@ export class ProductivityService {
     }
     if (progress !== undefined && (!Number.isInteger(progress) || (progress as number) < 0 || (progress as number) > 100)) {
       throw new BadRequestException('Task progress must be an integer from 0 to 100');
+    }
+    if (emailReminderEnabled !== undefined && typeof emailReminderEnabled !== 'boolean') {
+      throw new BadRequestException('Task email reminder preference must be a boolean');
     }
   }
 
@@ -237,7 +245,7 @@ export class ProductivityService {
 
   async createTask(workspaceId: string, userId: string, dto: CreateWorkspaceTaskDto) {
     await this.authorize(workspaceId, userId, true);
-    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency, dto.emailReminderEnabled);
     const [fileIds, assigneeUserId] = await Promise.all([
       this.assertFiles(workspaceId, dto.fileIds),
       this.assertAssignee(workspaceId, dto.assigneeUserId),
@@ -253,6 +261,7 @@ export class ProductivityService {
           urgency: dto.urgency ?? TaskUrgency.NORMAL,
           progress: dto.progress,
           dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
+          emailReminderEnabled: dto.emailReminderEnabled ?? false,
           assigneeUserId,
         },
       });
@@ -269,7 +278,7 @@ export class ProductivityService {
   async updateTask(workspaceId: string, userId: string, taskId: string, dto: UpdateWorkspaceTaskDto) {
     await this.authorize(workspaceId, userId, true);
     if (!Object.keys(dto).length) throw new BadRequestException('At least one task field must be provided');
-    this.validateTaskValues(dto.status, dto.progress, dto.urgency);
+    this.validateTaskValues(dto.status, dto.progress, dto.urgency, dto.emailReminderEnabled);
     const [fileIds, assigneeUserId] = await Promise.all([
       dto.fileIds === undefined ? undefined : this.assertFiles(workspaceId, dto.fileIds),
       dto.assigneeUserId === undefined ? undefined : this.assertAssignee(workspaceId, dto.assigneeUserId),
@@ -284,6 +293,7 @@ export class ProductivityService {
           ...(dto.urgency !== undefined ? { urgency: dto.urgency } : {}),
           ...(dto.progress !== undefined ? { progress: dto.progress } : {}),
           ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt ? new Date(dto.dueAt) : null } : {}),
+          ...(dto.emailReminderEnabled !== undefined ? { emailReminderEnabled: dto.emailReminderEnabled } : {}),
           ...(dto.assigneeUserId !== undefined ? { assigneeUserId: assigneeUserId ?? null } : {}),
         },
       });
