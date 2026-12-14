@@ -11,6 +11,8 @@ jest.mock('@nestjs/common', () => ({
 }));
 jest.mock('../prisma/prisma.service', () => ({ PrismaService: class PrismaService {} }));
 jest.mock('../auth/mailer.service', () => ({ MailerService: class MailerService {} }));
+jest.mock('../notifications/firebase-push.service', () => ({ FirebasePushService: class FirebasePushService {} }));
+jest.mock('../notifications/web-push.service', () => ({ WebPushService: class WebPushService {} }));
 
 import type { MailerService } from '../auth/mailer.service';
 import type { PrismaService } from '../prisma/prisma.service';

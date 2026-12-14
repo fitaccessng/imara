@@ -6,11 +6,17 @@ import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionGuard } from '../auth/session.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterPushDeviceDto } from './notifications.dto';
+import { FirebasePushService } from './firebase-push.service';
+import { WebPushService } from './web-push.service';
 
 @Controller('notifications')
 @UseGuards(SessionGuard)
 export class PersonalNotificationsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly firebasePush: FirebasePushService,
+    private readonly webPush: WebPushService,
+  ) {}
 
   @Get()
   async list(@Req() req: AuthenticatedRequest) {
@@ -139,13 +145,34 @@ export class PersonalNotificationsController {
 
   @Get('push-status')
   pushStatus() {
+    const webPushStatus = this.webPush.status();
+    const providers = [
+      this.firebasePush.configured ? 'Firebase Cloud Messaging' : null,
+      webPushStatus.providerConfigured ? webPushStatus.provider : null,
+    ].filter((provider): provider is string => provider !== null);
+    const providerConfigured = providers.length > 0;
     return {
-      providerConfigured: false,
-      deliveryEnabled: false,
+      providerConfigured,
+      deliveryEnabled: providerConfigured,
       registrationEnabled: true,
-      provider: null,
-      limitation: 'Push devices can be registered, but push delivery is unavailable because no push provider is configured.',
+      webPushRegistrationEnabled: webPushStatus.registrationEnabled,
+      webPushDeliveryEnabled: webPushStatus.deliveryEnabled,
+      webPushLimitation: webPushStatus.limitation,
+      vapidPublicKey: webPushStatus.publicKey,
+      provider: providers.length ? providers.join(' + ') : null,
+      limitation: providerConfigured
+        ? null
+        : webPushStatus.limitation,
     };
+  }
+
+  @Get('push-devices')
+  async listPushDevices(@Req() req: AuthenticatedRequest) {
+    return this.prisma.devicePushToken.findMany({
+      where: { userId: req.auth.userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, platform: true, createdAt: true, updatedAt: true },
+    });
   }
 
   @Post('push-devices')
@@ -169,7 +196,7 @@ export class PersonalNotificationsController {
         data: { platform: dto.platform.toLowerCase() },
         select: { id: true, platform: true, createdAt: true, updatedAt: true },
       });
-      return { ...device, deliveryEnabled: false };
+      return { ...device, deliveryEnabled: this.isPlatformDeliveryEnabled(dto.platform) };
     }
 
     try {
@@ -177,7 +204,7 @@ export class PersonalNotificationsController {
         data: { userId, platform: dto.platform.toLowerCase(), token: dto.token },
         select: { id: true, platform: true, createdAt: true, updatedAt: true },
       });
-      return { ...device, deliveryEnabled: false };
+      return { ...device, deliveryEnabled: this.isPlatformDeliveryEnabled(dto.platform) };
     } catch (error) {
       if (
         typeof error !== 'object'
@@ -200,7 +227,7 @@ export class PersonalNotificationsController {
         data: { platform: dto.platform.toLowerCase() },
         select: { id: true, platform: true, createdAt: true, updatedAt: true },
       });
-      return { ...device, deliveryEnabled: false };
+      return { ...device, deliveryEnabled: this.isPlatformDeliveryEnabled(dto.platform) };
     }
   }
 
@@ -214,5 +241,9 @@ export class PersonalNotificationsController {
       where: { id: deviceId, userId: req.auth.userId },
     });
     if (!result.count) throw new NotFoundException('Push device not found');
+  }
+
+  private isPlatformDeliveryEnabled(platform: RegisterPushDeviceDto['platform']): boolean {
+    return platform === 'WEB' ? this.webPush.isConfigured() : this.firebasePush.configured;
   }
 }

@@ -12,6 +12,6 @@ export class RegisterPushDeviceDto {
 
   @IsString()
   @MinLength(1)
-  @MaxLength(255)
+  @MaxLength(16_384)
   token!: string;
 }

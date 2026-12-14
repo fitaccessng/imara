@@ -12,6 +12,7 @@ jest.mock('@nestjs/common', () => {
     Get: methodDecorator,
     HttpCode: methodDecorator,
     HttpStatus: { OK: 200, NO_CONTENT: 204 },
+    Injectable: () => (target: unknown) => target,
     NotFoundException,
     Param: parameterDecorator,
     ParseUUIDPipe: class {},
@@ -22,6 +23,8 @@ jest.mock('@nestjs/common', () => {
 });
 jest.mock('../auth/session.guard', () => ({ SessionGuard: class SessionGuard {} }));
 jest.mock('../prisma/prisma.service', () => ({ PrismaService: class PrismaService {} }));
+jest.mock('./firebase-push.service', () => ({ FirebasePushService: class FirebasePushService {} }));
+jest.mock('./web-push.service', () => ({ WebPushService: class WebPushService {} }));
 
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { AuthenticatedRequest } from '../auth/auth.types';
@@ -48,6 +51,7 @@ describe('PersonalNotificationsController', () => {
     },
     devicePushToken: {
       findUnique: jest.fn(),
+      findMany: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       deleteMany: jest.fn(),
@@ -57,7 +61,21 @@ describe('PersonalNotificationsController', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    controller = new PersonalNotificationsController(prisma as unknown as PrismaService);
+    controller = new PersonalNotificationsController(
+      prisma as unknown as PrismaService,
+      { configured: false } as never,
+      {
+        status: () => ({
+          providerConfigured: false,
+          deliveryEnabled: false,
+          registrationEnabled: false,
+          publicKey: null,
+          provider: null,
+          limitation: 'VAPID is not configured',
+        }),
+        isConfigured: () => false,
+      } as never,
+    );
   });
 
   describe('AnnouncementsController', () => {
@@ -229,6 +247,24 @@ describe('PersonalNotificationsController', () => {
       providerConfigured: false,
       deliveryEnabled: false,
       registrationEnabled: true,
+      webPushRegistrationEnabled: false,
+      vapidPublicKey: null,
+    });
+  });
+
+  it('lists only the signed-in user’s push devices without exposing their tokens', async () => {
+    prisma.devicePushToken.findMany.mockResolvedValue([{
+      id: 'device-id',
+      platform: 'web',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }]);
+
+    await controller.listPushDevices(request());
+    expect(prisma.devicePushToken.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-id' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, platform: true, createdAt: true, updatedAt: true },
     });
   });
 

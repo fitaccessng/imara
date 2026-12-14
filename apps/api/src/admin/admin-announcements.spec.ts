@@ -8,6 +8,8 @@ jest.mock('@nestjs/common', () => ({
   ServiceUnavailableException: class ServiceUnavailableException extends Error {},
 }));
 jest.mock('../prisma/prisma.service', () => ({ PrismaService: class PrismaService {} }));
+jest.mock('../notifications/firebase-push.service', () => ({ FirebasePushService: class FirebasePushService {} }));
+jest.mock('../notifications/web-push.service', () => ({ WebPushService: class WebPushService {} }));
 jest.mock('../auth/mailer.service', () => ({ MailerService: class MailerService {} }));
 
 import type { MailerService } from '../auth/mailer.service';
@@ -118,8 +120,18 @@ describe('AdminService announcements', () => {
     });
     expect(tx.platformAnnouncementDelivery.createMany).toHaveBeenCalledWith({
       data: [
-        { announcementId: 'announcement-id', userId: 'user-1', emailStatus: 'PENDING' },
-        { announcementId: 'announcement-id', userId: 'user-2', emailStatus: 'PENDING' },
+        {
+          announcementId: 'announcement-id',
+          userId: 'user-1',
+          emailStatus: 'PENDING',
+          pushStatus: 'NOT_REQUESTED',
+        },
+        {
+          announcementId: 'announcement-id',
+          userId: 'user-2',
+          emailStatus: 'PENDING',
+          pushStatus: 'NOT_REQUESTED',
+        },
       ],
     });
     expect(tx.platformAdminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -135,6 +147,51 @@ describe('AdminService announcements', () => {
         }),
       }),
     }));
+  });
+
+  it('queues push delivery when Web Push is configured', async () => {
+    const tx = {
+      platformAnnouncement: {
+        create: jest.fn().mockResolvedValue({ id: 'announcement-id' }),
+      },
+      platformAnnouncementDelivery: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      platformAdminAuditLog: {
+        create: jest.fn().mockResolvedValue({ id: 'audit-id' }),
+      },
+    };
+    const prisma = {
+      user: { findMany: jest.fn().mockResolvedValue([{ id: 'user-id' }]) },
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
+    };
+    const webPush = { isConfigured: jest.fn().mockReturnValue(true) };
+    const service = new AdminService(
+      prisma as unknown as PrismaService,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      webPush as never,
+    );
+
+    await expect(service.createAnnouncement({
+      title: 'Update',
+      body: 'A new feature is available',
+      audience: 'ALL' as never,
+      target: 'AUDIENCE' as never,
+      emailEnabled: false,
+      pushEnabled: true,
+    }, request())).resolves.toMatchObject({ id: 'announcement-id', recipientCount: 1 });
+
+    expect(tx.platformAnnouncementDelivery.createMany).toHaveBeenCalledWith({
+      data: [{
+        announcementId: 'announcement-id',
+        userId: 'user-id',
+        emailStatus: 'NOT_REQUESTED',
+        pushStatus: 'PENDING',
+      }],
+    });
   });
 
   it('targets active accounts created within the selected signup window', async () => {

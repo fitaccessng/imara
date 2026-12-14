@@ -7,6 +7,8 @@ jest.mock('@nestjs/common', () => ({
   Optional: () => () => undefined,
 }));
 jest.mock('../prisma/prisma.service', () => ({ PrismaService: class PrismaService {} }));
+jest.mock('../notifications/firebase-push.service', () => ({ FirebasePushService: class FirebasePushService {} }));
+jest.mock('../notifications/web-push.service', () => ({ WebPushService: class WebPushService {} }));
 
 import type { PrismaService } from '../prisma/prisma.service';
 import type { PlatformAdminRequest } from './platform-admin.types';
@@ -45,10 +47,12 @@ describe('AdminService read APIs', () => {
     const deliveryGroupBy = jest.fn(({ by }: { by: string[] }) => Promise.resolve(
       by.includes('emailStatus')
         ? [{ announcementId: 'announcement-1', emailStatus: 'NOT_REQUESTED', _count: { _all: 3 } }]
-        : [
-            { announcementId: 'announcement-1', inAppReadAt: null, dismissedAt: null, _count: { _all: 1 } },
-            { announcementId: 'announcement-1', inAppReadAt: new Date(), dismissedAt: null, _count: { _all: 2 } },
-          ],
+        : by.includes('pushStatus')
+          ? [{ announcementId: 'announcement-1', pushStatus: 'NOT_REQUESTED', _count: { _all: 3 } }]
+          : [
+              { announcementId: 'announcement-1', inAppReadAt: null, dismissedAt: null, _count: { _all: 1 } },
+              { announcementId: 'announcement-1', inAppReadAt: new Date(), dismissedAt: null, _count: { _all: 2 } },
+            ],
     ));
     const service = new AdminService({
       platformAdminAuditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-id' }) },
@@ -61,7 +65,7 @@ describe('AdminService read APIs', () => {
 
     const result = await service.announcements({ page: 1, pageSize: 10, archived: false }, makeRequest());
 
-    expect(deliveryGroupBy).toHaveBeenCalledTimes(2);
+    expect(deliveryGroupBy).toHaveBeenCalledTimes(3);
     for (const [args] of deliveryGroupBy.mock.calls) {
       expect(args).toMatchObject({
         where: { announcementId: { in: ['announcement-1'] } },
@@ -72,6 +76,7 @@ describe('AdminService read APIs', () => {
         id: 'announcement-1',
         recipientCount: 3,
         inAppDelivery: { total: 3, unread: 1, read: 2, dismissed: 0 },
+        pushDelivery: { NOT_REQUESTED: 3 },
       }],
       page: { totalItems: 1 },
     });

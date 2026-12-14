@@ -19,6 +19,45 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+self.addEventListener("push", (event) => {
+  const payload = event.data ? event.data.json() : {};
+  const rawUrl = typeof payload.url === "string" ? payload.url : "/notifications";
+  const targetUrl = new URL(rawUrl, self.location.origin);
+  const url = targetUrl.origin === self.location.origin
+    ? `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`
+    : "/notifications";
+
+  event.waitUntil(self.registration.showNotification(
+    typeof payload.title === "string" ? payload.title : "IMARA",
+    {
+      body: typeof payload.body === "string" ? payload.body : "You have a new notification.",
+      icon: typeof payload.icon === "string" ? payload.icon : "/images/imara-symbol.png",
+      badge: typeof payload.badge === "string" ? payload.badge : "/images/imara-symbol.png",
+      data: { url },
+    },
+  ));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const rawUrl = event.notification.data?.url;
+  const targetUrl = new URL(typeof rawUrl === "string" ? rawUrl : "/notifications", self.location.origin);
+  const url = targetUrl.origin === self.location.origin
+    ? targetUrl.href
+    : new URL("/notifications", self.location.origin).href;
+
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if ("focus" in client) {
+        await client.navigate(url);
+        return client.focus();
+      }
+    }
+    return self.clients.openWindow(url);
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);

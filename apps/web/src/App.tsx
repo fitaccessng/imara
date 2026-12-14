@@ -16,6 +16,7 @@ const DashboardPage = lazy(() => import("./pages/DashboardPage").then((pages) =>
 const DocsPage = lazy(() => import("./pages/public/DocsPage").then((pages) => ({ default: pages.DocsPage })));
 const ProfilePage = lazy(() => import("./pages/ProfilePage").then((pages) => ({ default: pages.ProfilePage })));
 const ActiveSessionsPage = lazy(() => import("./pages/settings/ActiveSessionsPage").then((pages) => ({ default: pages.ActiveSessionsPage })));
+const NotificationPreferencesPage = lazy(() => import("./pages/settings/NotificationPreferencesPage").then((pages) => ({ default: pages.NotificationPreferencesPage })));
 const SupportPage = lazy(() => import("./pages/SupportPage").then((pages) => ({ default: pages.SupportPage })));
 const FilesPage = lazy(() => import("./pages/FilesPage").then((pages) => ({ default: pages.FilesPage })));
 const ScannerHomePage = lazy(() => import("./pages/scanner/ScannerHomePage").then((pages) => ({ default: pages.ScannerHomePage })));
@@ -143,6 +144,7 @@ function ProtectedRoutes() {
         <Route path="/settings/account" element={<ProfilePage />} />
         <Route path="/settings/security" element={<ProfilePage />} />
         <Route path="/settings/sessions" element={<ActiveSessionsPage />} />
+        <Route path="/settings/notifications" element={<NotificationPreferencesPage />} />
         <Route path="/settings/subscription" element={<SubscriptionOverviewPage />} />
         <Route path="/billing/subscription" element={<SubscriptionOverviewPage />} />
         <Route path="/billing/checkout" element={<CheckoutPage />} />

@@ -14,6 +14,7 @@ import {
   PaymentAttemptStatus,
   PlatformAnnouncementAudience,
   PlatformAnnouncementEmailStatus,
+  PlatformAnnouncementPushStatus,
   PlatformAnnouncementTarget,
   PlatformAdminRole,
   PlatformAdminStatus,
@@ -50,6 +51,8 @@ import {
   PlatformAdminPermission,
 } from './platform-admin.permissions';
 import { BachsPaymentService } from '../billing/bachs-payment.service';
+import { FirebasePushService } from '../notifications/firebase-push.service';
+import { WebPushService } from '../notifications/web-push.service';
 
 const PLAN_VALUES = [Plan.FREE, Plan.PRO, Plan.BUSINESS] as const;
 const READY_FILE = { status: StoredFileStatus.READY } as const;
@@ -142,6 +145,8 @@ export class AdminService {
     private readonly mailer?: MailerService,
     private readonly objectStorage?: ObjectStorageService,
     @Optional() private readonly bachsPayments?: BachsPaymentService,
+    @Optional() private readonly firebasePush?: FirebasePushService,
+    @Optional() private readonly webPush?: WebPushService,
   ) {}
 
   async overview(request: PlatformAdminRequest) {
@@ -909,7 +914,7 @@ export class AdminService {
       }),
     ]);
     const announcementIds = records.map(({ id }) => id);
-    const [emailDeliveryGroups, inAppDeliveryGroups] = announcementIds.length
+    const [emailDeliveryGroups, inAppDeliveryGroups, pushDeliveryGroups] = announcementIds.length
       ? await Promise.all([
         this.prisma.platformAnnouncementDelivery.groupBy({
           by: ['announcementId', 'emailStatus'],
@@ -921,8 +926,13 @@ export class AdminService {
           where: { announcementId: { in: announcementIds } },
           _count: { _all: true },
         }),
+        this.prisma.platformAnnouncementDelivery.groupBy({
+          by: ['announcementId', 'pushStatus'],
+          where: { announcementId: { in: announcementIds } },
+          _count: { _all: true },
+        }),
       ])
-      : [[], []];
+      : [[], [], []];
     const emailStatusCounts = new Map<string, Record<string, number>>();
     for (const { announcementId, emailStatus, _count } of emailDeliveryGroups) {
       const current = emailStatusCounts.get(announcementId) ?? {};
@@ -943,6 +953,12 @@ export class AdminService {
       else current.unread += _count._all;
       inAppStatusCounts.set(announcementId, current);
     }
+    const pushStatusCounts = new Map<string, Record<string, number>>();
+    for (const { announcementId, pushStatus, _count } of pushDeliveryGroups) {
+      const current = pushStatusCounts.get(announcementId) ?? {};
+      current[pushStatus] = _count._all;
+      pushStatusCounts.set(announcementId, current);
+    }
 
     return {
       items: records.map(({ _count, ...record }) => ({
@@ -955,9 +971,11 @@ export class AdminService {
           dismissed: 0,
         },
         emailDelivery: emailStatusCounts.get(record.id) ?? {},
-        pushDelivery: record.pushEnabled
-          ? { NOT_CONFIGURED: _count.deliveries }
-          : { NOT_REQUESTED: _count.deliveries },
+        pushDelivery: pushStatusCounts.get(record.id) ?? (
+          record.pushEnabled
+            ? { [PlatformAnnouncementPushStatus.PENDING]: _count.deliveries }
+            : { [PlatformAnnouncementPushStatus.NOT_REQUESTED]: _count.deliveries }
+        ),
       })),
       page: pageMetadata(query, totalItems),
     };
@@ -1277,7 +1295,7 @@ export class AdminService {
     request: PlatformAdminRequest,
   ) {
     const pushEnabled = input.pushEnabled ?? false;
-    if (pushEnabled) {
+    if (pushEnabled && !this.firebasePush?.configured && !this.webPush?.isConfigured()) {
       throw new ServiceUnavailableException(
         'Push delivery is not configured. The announcement was not created and no push deliveries were queued.',
       );
@@ -1360,6 +1378,9 @@ export class AdminService {
           emailStatus: input.emailEnabled
             ? PlatformAnnouncementEmailStatus.PENDING
             : PlatformAnnouncementEmailStatus.NOT_REQUESTED,
+          pushStatus: pushEnabled
+            ? PlatformAnnouncementPushStatus.PENDING
+            : PlatformAnnouncementPushStatus.NOT_REQUESTED,
         })),
       });
       await this.auditMutation(

@@ -34,6 +34,13 @@ Set the SMTP key only as `SMTP_PASSWORD` in the ignored `apps/api/.env` or your 
 secret manager; rotate any SMTP key that has been shared in chat or source control.
 The API loads `apps/api/.env` when started from the repository root with `npm run dev:api`.
 After changing SMTP settings, restart the API process so it picks up the new values.
+Web push uses `VAPID_PUBLIC_KEY` and its matching `VAPID_PRIVATE_KEY`; the private key
+must remain in `apps/api/.env` or the deployment secret manager. `VAPID_SUBJECT` is the
+mailto or HTTPS contact supplied to push services. The public key is returned by the
+authenticated `GET /api/v1/notifications/push-status` endpoint for browser subscription.
+Push delivery for announcements also requires either the Web Push VAPID credentials or
+Firebase Admin credentials. Browser subscriptions are managed from Account settings →
+Notification settings.
 For managed PostgreSQL with a private TLS certificate authority, set `DATABASE_SSL_CA`
 to the CA's PEM certificate in the deployment secret manager. The API and seed command
 use it to verify the database certificate and hostname; do not disable certificate checks.

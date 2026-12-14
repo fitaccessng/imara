@@ -322,6 +322,14 @@ enum CalendarReminderStatus {
   CANCELLED
 }
 
+enum PlatformAnnouncementPushStatus {
+  NOT_REQUESTED
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
 enum CalendarReminderChannelStatus {
   PENDING
   SENDING
@@ -1699,7 +1707,7 @@ model CalendarReminderRecipient {
 model DevicePushToken {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @db.Uuid
-  token     String   @unique @db.VarChar(255)
+  token     String   @unique @db.Text
   platform  String   @db.VarChar(20)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1834,6 +1842,10 @@ model PlatformAnnouncementDelivery {
   emailAttempts  Int                             @default(0)
   emailSentAt    DateTime?
   emailLastError String?                         @db.VarChar(255)
+  pushStatus     PlatformAnnouncementPushStatus  @default(NOT_REQUESTED)
+  pushAttempts   Int                             @default(0)
+  pushSentAt     DateTime?
+  pushLastError  String?                         @db.VarChar(255)
   createdAt      DateTime                        @default(now())
   updatedAt      DateTime                        @updatedAt
   announcement   PlatformAnnouncement            @relation(fields: [announcementId], references: [id], onDelete: Cascade)
