@@ -181,6 +181,36 @@ function responseEditorUrl(product: ZohoProduct, responseBody: string): string {
   return validateEditorUrl(candidate);
 }
 
+function zohoErrorDetails(responseBody: string, apiKey: string, documentName: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(responseBody);
+  } catch {
+    return 'details=unavailable';
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return 'details=unavailable';
+  }
+
+  const body = parsed as Record<string, unknown>;
+  const rawCode = body.error_code ?? body.code;
+  const code = typeof rawCode === 'string' || typeof rawCode === 'number' ? String(rawCode) : '';
+  const details = /^[A-Za-z0-9_-]{1,64}$/.test(code) ? [`code=${code}`] : [];
+  const rawMessage = body.error_message ?? body.message ?? body.error_description;
+  if (typeof rawMessage === 'string') {
+    let message = rawMessage;
+    if (apiKey) message = message.replaceAll(apiKey, '[redacted]');
+    if (documentName) message = message.replaceAll(documentName, '[document]');
+    message = message
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[url]')
+      .replace(/\b(api[_ -]?key|signature|token|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
+      .replace(/[\r\n\t]+/g, ' ')
+      .slice(0, 180);
+    if (message) details.push(`message=${JSON.stringify(message)}`);
+  }
+  return details.length ? details.join(' ') : 'details=unavailable';
+}
+
 @Injectable()
 export class ZohoOfficeService {
   private readonly logger = new Logger(ZohoOfficeService.name);
@@ -362,7 +392,8 @@ export class ZohoOfficeService {
       throw new ServiceUnavailableException('Zoho Office Integrator is temporarily unavailable.');
     }
     if (!response.ok) {
-      this.logger.error(`Zoho Office Integrator request failed: status=${response.status}`);
+      const details = zohoErrorDetails(body, input.settings.apiKey, input.name);
+      this.logger.error(`Zoho Office Integrator request failed: status=${response.status} ${details}`);
       throw new ServiceUnavailableException(
         response.status === 401 || response.status === 403
           ? 'Zoho Office Integrator rejected the configured credentials or account.'
