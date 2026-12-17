@@ -1480,7 +1480,7 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
         {preview.wordReadOnlyReason && <div className="word-editor-readonly" role="status">
           <p>{preview.wordReadOnlyReason}</p>
           {canEdit && editorSessionUrl && readUrl
-            ? <button className="button button-green" type="button" onClick={() => setZohoEditing(true)}><Pencil size={15} />Edit while preserving formatting</button>
+            ? <button className="button button-green" type="button" onClick={() => setZohoEditing(true)}><Pencil size={15} />Edit</button>
             : <span>{canEdit ? "Connect to the internet to edit this document while preserving its formatting." : "You have view-only access to this document."}</span>}
         </div>}
         {error && <p className="form-alert office-preview-error" role="alert"><PlanLimitMessage message={error} /></p>}

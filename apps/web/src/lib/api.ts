@@ -31,6 +31,15 @@ function reportExpiredSession(status: number) {
 
 function responseErrorMessage(payload: unknown, status: number, fallback: string): string {
   if (status === 503) {
+    if (
+      typeof payload === "object"
+      && payload !== null
+      && "message" in payload
+      && typeof payload.message === "string"
+      && payload.message.startsWith("Zoho Office Integrator is not configured.")
+    ) {
+      return "Document editing is not configured yet. Ask an administrator to check the Zoho Office Integrator settings.";
+    }
     return "IMARA is temporarily unavailable. Please try again shortly.";
   }
   if (status >= 500) {
