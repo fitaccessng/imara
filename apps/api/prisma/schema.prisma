@@ -950,6 +950,7 @@ model StoredFile {
   userId                     String                     @db.Uuid
   fileRequestId              String?                    @db.Uuid
   folderId                   String?                    @db.Uuid
+  scanSourceFileId           String?                    @db.Uuid
   objectKey                  String                     @unique @db.VarChar(512)
   originalName               String                     @db.VarChar(255)
   mimeType                   String                     @db.VarChar(255)
@@ -969,6 +970,8 @@ model StoredFile {
   updatedAt                  DateTime                   @updatedAt
   user                       User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
   folder                     Folder?                    @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  scanSourceFile             StoredFile?                @relation("StoredFileScanSource", fields: [scanSourceFileId], references: [id], onDelete: SetNull)
+  generatedScanArtifacts     StoredFile[]               @relation("StoredFileScanSource")
   fileRequest                FileRequest?               @relation("FileRequestUploads", fields: [fileRequestId], references: [id], onDelete: SetNull)
   workspaceId                String?                    @db.Uuid
   workspace                  Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -1010,6 +1013,7 @@ model StoredFile {
   @@index([userId, workspaceId, contentHash, status])
   @@index([eventId, status, createdAt])
   @@index([fileRequestId])
+  @@index([scanSourceFileId])
   @@index([userId, workspaceId, eventId, fileRequestId, status, deletedAt, expiryDate])
 }
 

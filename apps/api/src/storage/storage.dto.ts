@@ -44,6 +44,10 @@ export class UploadFileDto {
   @IsOptional()
   @IsUUID()
   folderId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  scanSourceFileId?: string;
 }
 
 export class ReplaceFileContentDto {
