@@ -357,8 +357,8 @@ export class ZohoOfficeService {
           ? { save_url: input.callbackUrl, save_format: input.extension }
           : undefined;
       form.append('document_info', JSON.stringify({
+        document_id: input.sessionId,
         document_name: input.name,
-        document_type: input.extension,
       }));
       form.append('permissions', JSON.stringify({
         edit: input.canEdit,
