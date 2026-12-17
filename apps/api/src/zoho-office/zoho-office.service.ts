@@ -6,6 +6,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -182,6 +183,8 @@ function responseEditorUrl(product: ZohoProduct, responseBody: string): string {
 
 @Injectable()
 export class ZohoOfficeService {
+  private readonly logger = new Logger(ZohoOfficeService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly personalStorage: StorageService,
@@ -223,7 +226,15 @@ export class ZohoOfficeService {
     mimeType: string;
     canEdit: boolean;
   }) {
-    const settings = getSettings();
+    let settings: ZohoSettings;
+    try {
+      settings = getSettings();
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        this.logger.error(`Zoho Office Integrator configuration error: ${error.message}`);
+      }
+      throw error;
+    }
     const extension = extensionOf(input.name);
     const product = FORMAT_PRODUCTS[extension];
     if (!product) throw new BadRequestException('This file format is not supported by Zoho Office Integrator.');
@@ -345,10 +356,13 @@ export class ZohoOfficeService {
         signal: AbortSignal.timeout(30_000),
       });
       body = await response.text();
-    } catch {
+    } catch (error) {
+      const errorName = error instanceof Error ? error.name : 'UnknownError';
+      this.logger.error(`Zoho Office Integrator request failed: error=${errorName}`);
       throw new ServiceUnavailableException('Zoho Office Integrator is temporarily unavailable.');
     }
     if (!response.ok) {
+      this.logger.error(`Zoho Office Integrator request failed: status=${response.status}`);
       throw new ServiceUnavailableException(
         response.status === 401 || response.status === 403
           ? 'Zoho Office Integrator rejected the configured credentials or account.'

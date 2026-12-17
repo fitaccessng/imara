@@ -31,14 +31,24 @@ function reportExpiredSession(status: number) {
 
 function responseErrorMessage(payload: unknown, status: number, fallback: string): string {
   if (status === 503) {
-    if (
+    const message = (
       typeof payload === "object"
       && payload !== null
       && "message" in payload
       && typeof payload.message === "string"
-      && payload.message.startsWith("Zoho Office Integrator is not configured.")
-    ) {
+    )
+      ? payload.message
+      : "";
+    if (message.startsWith("Zoho Office Integrator is not configured.")) {
       return "Document editing is not configured yet. Ask an administrator to check the Zoho Office Integrator settings.";
+    }
+    if (
+      message.startsWith("Zoho Office Integrator is temporarily unavailable.")
+      || message.startsWith("Zoho Office Integrator rejected the configured credentials or account.")
+      || message.startsWith("Zoho Office Integrator could not open this document.")
+      || message.startsWith("ZOHO_OFFICE_INTEGRATOR_")
+    ) {
+      return message;
     }
     return "IMARA is temporarily unavailable. Please try again shortly.";
   }
