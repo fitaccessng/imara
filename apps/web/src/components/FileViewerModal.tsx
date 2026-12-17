@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, FileText, LoaderCircle, Printer, Save, Upload, X, CloudDownload, Check, ScanText, Maximize2, Minimize2 } from "lucide-react";
 import { apiBlobWithEtag, apiRequest } from "../lib/api";
 import { OfficePreviewEditor } from "./OfficePreviewEditor";
@@ -52,6 +53,7 @@ function responseEtag(value: unknown): string {
 
 export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${file.id}/ocr-text`, onClose, onSaved, canEdit, canDownload, onDownload, maxUploadBytes, offlineScope, offlineFolderId = null }: FileViewerModalProps) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [blob, setBlob] = useState<Blob | null>(null);
   const [etag, setEtag] = useState("");
   const [text, setText] = useState("");
@@ -67,6 +69,9 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
   const [savingOffline, setSavingOffline] = useState(false);
   const [offlineSaved, setOfflineSaved] = useState(false);
   const [offlineError, setOfflineError] = useState("");
+  const [savingToMyFiles, setSavingToMyFiles] = useState(false);
+  const [savedToMyFiles, setSavedToMyFiles] = useState(false);
+  const [myFilesError, setMyFilesError] = useState("");
   const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
   const [ocrError, setOcrError] = useState("");
   const [ocrComplete, setOcrComplete] = useState(false);
@@ -93,6 +98,12 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     setLoading(true);
     setBlob(null);
     setError("");
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (["xlsx", "xls", "csv", "tsv"].includes(extension ?? "")) {
+      void import("@e965/xlsx").catch(() => undefined);
+    } else if (["docx", "pptx", "wps"].includes(extension ?? "")) {
+      void import("jszip").catch(() => undefined);
+    }
     void apiBlobWithEtag(readUrl).then(async ({ blob: contents, etag: currentEtag }) => {
       if (!active) return;
       setBlob(contents);
@@ -118,6 +129,8 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
   useEffect(() => {
     setOfflineSaved(false);
     setOfflineError("");
+    setSavedToMyFiles(false);
+    setMyFilesError("");
     setOcrProgress(null);
     setOcrError("");
     setOcrComplete(false);
@@ -194,6 +207,48 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     } finally {
       setSavingOffline(false);
     }
+  }
+
+  async function saveToMyFiles() {
+    if (!blob || offlineScope?.type !== "workspace" || savingToMyFiles || savedToMyFiles) return;
+    setSavingToMyFiles(true);
+    setMyFilesError("");
+    try {
+      if (typeof maxUploadBytes !== "number" || !Number.isSafeInteger(maxUploadBytes) || maxUploadBytes < 1) {
+        throw new Error("Your upload limit could not be checked. Refresh the page before saving a copy.");
+      }
+      if (blob.size > maxUploadBytes) {
+        throw new Error(`This file exceeds your plan’s ${Math.round(maxUploadBytes / 1024 ** 2)} MiB upload limit.`);
+      }
+      const body = new FormData();
+      body.append("file", new File([blob], file.name, { type: file.mimeType || blob.type }));
+      await apiRequest("/files", { method: "POST", body });
+      setSavedToMyFiles(true);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["storage-files"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] }),
+      ]);
+    } catch (reason) {
+      setMyFilesError(reason instanceof Error ? reason.message : "Unable to save a copy to My Files.");
+    } finally {
+      setSavingToMyFiles(false);
+    }
+  }
+
+  function printFile() {
+    if (pdf && objectUrl) {
+      const printWindow = window.open(objectUrl, "_blank");
+      if (!printWindow) {
+        setError("Allow pop-ups for this site to print the PDF.");
+        return;
+      }
+      printWindow.addEventListener("load", () => {
+        printWindow.focus();
+        printWindow.print();
+      }, { once: true });
+      return;
+    }
+    window.print();
   }
 
   async function indexDocumentText() {
@@ -311,13 +366,15 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
             </>}
             {canDownload && <button className="button button-outline" onClick={onDownload}><Download size={15} /> Download</button>}
             {canDownload && blob && <button className="button button-outline" type="button" disabled={savingOffline} onClick={() => void saveForOffline()}>{offlineSaved ? <Check size={15} /> : <CloudDownload size={15} />}{savingOffline ? "Saving offline…" : offlineSaved ? "Saved offline" : "Save offline"}</button>}
+            {canDownload && blob && offlineScope?.type === "workspace" && <button className="button button-outline" type="button" disabled={savingToMyFiles || savedToMyFiles} onClick={() => void saveToMyFiles()}>{savedToMyFiles ? <Check size={15} /> : <Save size={15} />}{savingToMyFiles ? "Saving copy…" : savedToMyFiles ? "Saved to My Files" : "Save to My Files"}</button>}
             {canDownload && blob && (file.mimeType.startsWith("image/") || file.mimeType === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) && <button className="button button-outline" type="button" disabled={Boolean(ocrProgress) || !user} onClick={() => void indexDocumentText()}>{ocrComplete ? <Check size={15} /> : ocrProgress ? <LoaderCircle size={15} className="file-viewer-spinner" /> : <ScanText size={15} />}{ocrProgress ? `${ocrProgress.percent}%` : ocrComplete ? "Searchable" : "Make searchable"}</button>}
-            {canDownload && blob && <button className="button button-outline" type="button" onClick={() => window.print()}><Printer size={15} /> Print</button>}
+            {canDownload && blob && <button className="button button-outline" type="button" onClick={printFile}><Printer size={15} /> Print</button>}
             <button className="icon-button" aria-label="Close file preview" onClick={requestClose} disabled={saving}><X size={18} /></button>
           </div>
         </header>
         {error && <p className="form-alert file-viewer-error" role="alert">{error}</p>}
         {offlineError && <p className="form-alert file-viewer-error" role="alert">{offlineError}</p>}
+        {myFilesError && <p className="form-alert file-viewer-error" role="alert">{myFilesError}</p>}
         {ocrProgress && <div className="file-ocr-progress" role="status"><span>{ocrProgress.label}</span><div><i style={{ width: `${ocrProgress.percent}%` }} /></div><small>Document processing happens on this device. Extracted text will be stored in IMARA so you can search it across devices.</small></div>}
         {ocrComplete && <p className="file-ocr-success" role="status"><Check size={14} />Text recognised. You can now find this file by searching its contents.</p>}
         {ocrError && <p className="form-alert file-viewer-error" role="alert">{ocrError}</p>}

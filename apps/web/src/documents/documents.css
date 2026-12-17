@@ -620,9 +620,14 @@
 }
 
 @media print {
+  @page { margin: 12mm; }
   body { background: #fff !important; }
   .public-document-page { display: block; min-height: 0; padding: 0; background: #fff; }
   .public-document-card { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .public-invoice-line,
+  .public-invoice-total,
+  .public-invoice-recipient,
+  .public-invoice-dates { break-inside: avoid; page-break-inside: avoid; }
   .public-document-banner,
   .public-document-footer,
   .public-invoice-print { display: none !important; }

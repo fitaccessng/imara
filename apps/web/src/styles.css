@@ -1358,6 +1358,8 @@ input, select, textarea { max-width: 100%; }
   }
   .file-viewer-dialog {
     width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
     max-width: none !important;
     max-height: none !important;
     overflow: visible !important;
@@ -1368,9 +1370,11 @@ input, select, textarea { max-width: 100%; }
   }
   .file-viewer-header, .file-viewer-error, .file-viewer-unsaved,
   .file-replace-backdrop, .file-viewer-actions { display: none !important; }
-  .file-viewer-content { height: auto !important; max-height: none !important; overflow: visible !important; }
+  .file-viewer-content { display: block !important; height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important; }
+  .file-viewer-content > * { width: 100% !important; height: auto !important; min-height: 0 !important; max-height: none !important; flex: none !important; overflow: visible !important; }
+  .office-preview { height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important; }
   .file-image-preview img { max-height: none !important; }
-  .file-pdf-preview { height: 100vh !important; }
+  .file-pdf-preview { height: auto !important; min-height: 0 !important; }
   .file-text-editor { border: 0 !important; background: #fff !important; color: #111 !important; }
 }
 .admin-recipient-picker { display: grid; gap: 9px; border: 1px solid #e6ece8; border-radius: 8px; background: #fbfcfb; padding: 11px; }

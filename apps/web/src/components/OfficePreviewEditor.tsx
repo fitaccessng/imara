@@ -553,7 +553,7 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
   const [preview, setPreview] = useState<OfficePreviewData | null>(null);
   const [activeSheet, setActiveSheet] = useState("");
   const [editing, setEditing] = useState(() =>
-    Boolean(file.initialContentDraft && file.name.toLowerCase().endsWith(".docx"))
+    Boolean(file.initialContentDraft && ["docx", "pdf"].includes(extensionOf(file.name)))
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -561,6 +561,7 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
   const [annotationPage, setAnnotationPage] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(1);
   const [pdfPagesToAdd, setPdfPagesToAdd] = useState(0);
+  const [pdfPreparing, setPdfPreparing] = useState(false);
   const [pdfX, setPdfX] = useState("8");
   const [pdfY, setPdfY] = useState("10");
   const [pdfFontSize, setPdfFontSize] = useState("14");
@@ -601,6 +602,25 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
 
   function recordSaveError(reason: unknown, fallback: string) {
     setError(reason instanceof Error ? reason.message : fallback);
+  }
+
+  async function preparePdfForEditing() {
+    if (pdfPreparing) return;
+    setPdfPreparing(true);
+    setError("");
+    try {
+      const { PDFDocument } = await import("pdf-lib");
+      const document = await PDFDocument.load(await blob.arrayBuffer());
+      const pageCount = document.getPageCount();
+      setPdfPageCount(pageCount);
+      setAnnotationPage((current) => Math.min(current, pageCount));
+      setPdfPagesToAdd(0);
+      setEditing(true);
+    } catch (reason) {
+      recordSaveError(reason, "Unable to prepare this PDF for editing.");
+    } finally {
+      setPdfPreparing(false);
+    }
   }
 
   function rememberWordSelection() {
@@ -763,25 +783,6 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
     setPdfUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [blob, pdf]);
-
-  useEffect(() => {
-    if (!pdf) return;
-    let active = true;
-    void import("pdf-lib").then(async ({ PDFDocument }) => {
-      const document = await PDFDocument.load(await blob.arrayBuffer());
-      if (!active) return;
-      const pageCount = document.getPageCount();
-      setPdfPageCount(pageCount);
-      setAnnotationPage((current) => Math.min(current, pageCount));
-      setPdfPagesToAdd(0);
-      if (canEdit && document.getSubject() === "IMARA editable document") {
-        setEditing(true);
-      }
-    }).catch((reason: unknown) => {
-      if (active) recordSaveError(reason, "Unable to prepare this PDF for editing.");
-    });
-    return () => { active = false; };
-  }, [blob, canEdit, pdf]);
 
   useEffect(() => {
     let active = true;
@@ -1289,7 +1290,7 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
     return (
       <div className={`office-preview office-pdf-preview${editing ? " is-editing" : ""}`}>
         <div className="office-preview-toolbar pdf-editor-toolbar" role="toolbar" aria-label="PDF editing tools">
-          {!editing && canEdit && <button className="button button-outline" onClick={() => setEditing(true)}><Pencil size={15} />Add text</button>}
+          {!editing && canEdit && <button className="button button-outline" onClick={() => void preparePdfForEditing()} disabled={pdfPreparing}>{pdfPreparing ? <LoaderCircle size={15} className="file-viewer-spinner" /> : <Pencil size={15} />}{pdfPreparing ? "Preparing…" : "Add text"}</button>}
           {editing && <>
             <label htmlFor="pdf-annotation-page">Page</label>
             <input id="pdf-annotation-page" type="number" min={1} max={totalPdfPages} value={annotationPage} onChange={(event) => setAnnotationPage(Number(event.target.value))} aria-label="PDF page number" />
