@@ -361,9 +361,9 @@ export class ZohoOfficeService {
         document_name: input.name,
       }));
       form.append('permissions', JSON.stringify({
-        edit: input.canEdit,
-        download: true,
-        print: true,
+        'document.edit': input.canEdit,
+        'document.export': true,
+        'document.print': true,
       }));
       if (callbackSettings) form.append('callback_settings', JSON.stringify(callbackSettings));
       if (input.product === 'writer') {
