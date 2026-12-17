@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, FileText, LoaderCircle, Printer, Save, Upload, X, CloudDownload, Check, ScanText, Maximize2, Minimize2 } from "lucide-react";
-import { apiBlob, apiRequest } from "../lib/api";
+import { apiBlobWithEtag, apiRequest } from "../lib/api";
 import { OfficePreviewEditor } from "./OfficePreviewEditor";
 import { saveOfflineFile, type OfflineScope } from "../offline/offlineFiles";
 import { useAuth } from "../auth/AuthProvider";
@@ -42,9 +42,18 @@ function isOfficeDocument(file: ViewableFile) {
   return ["csv", "doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx", "wps"].includes(extension ?? "");
 }
 
+function responseEtag(value: unknown): string {
+  if (typeof value === "object" && value !== null && !Array.isArray(value) && "etag" in value
+    && typeof value.etag === "string" && /^"[a-f0-9]{64}"$/.test(value.etag)) {
+    return value.etag;
+  }
+  throw new Error("The server did not confirm the saved file version. Refresh the file before editing again.");
+}
+
 export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${file.id}/ocr-text`, onClose, onSaved, canEdit, canDownload, onDownload, maxUploadBytes, offlineScope, offlineFolderId = null }: FileViewerModalProps) {
   const { user } = useAuth();
   const [blob, setBlob] = useState<Blob | null>(null);
+  const [etag, setEtag] = useState("");
   const [text, setText] = useState("");
   const [savedText, setSavedText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -84,9 +93,10 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     setLoading(true);
     setBlob(null);
     setError("");
-    void apiBlob(readUrl).then(async (contents) => {
+    void apiBlobWithEtag(readUrl).then(async ({ blob: contents, etag: currentEtag }) => {
       if (!active) return;
       setBlob(contents);
+      setEtag(currentEtag);
       if (editableText) {
         const content = await contents.text();
         if (!active) return;
@@ -133,7 +143,13 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
         throw new Error(`This file exceeds your plan’s ${Math.round(maxUploadBytes / 1024 ** 2)} MiB upload limit. Upgrade your plan for larger files.`);
       }
       body.append("file", updatedFile);
-      await apiRequest(saveUrl, { method: "PATCH", body, signal: controller.signal });
+      const result = await apiRequest<unknown>(saveUrl, {
+        method: "PATCH",
+        body,
+        signal: controller.signal,
+        headers: { "If-Match": etag },
+      });
+      setEtag(responseEtag(result));
       setSavedText(text);
       setBlob(new Blob([text], { type: file.mimeType || "text/plain" }));
       setInitialContentDraft(false);
@@ -232,7 +248,13 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     try {
       const body = new FormData();
       body.append("file", replacement);
-      await apiRequest(saveUrl, { method: "PATCH", body, signal: controller.signal });
+      const result = await apiRequest<unknown>(saveUrl, {
+        method: "PATCH",
+        body,
+        signal: controller.signal,
+        headers: { "If-Match": etag },
+      });
+      setEtag(responseEtag(result));
       setReplacement(null);
       await onSaved();
     } catch (reason) {
@@ -304,12 +326,18 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
             : officeDocument && blob ? <OfficePreviewEditor
               file={file}
               blob={blob}
+              etag={etag}
               saveUrl={saveUrl}
+              readUrl={readUrl}
+              editorSessionUrl={canEditContent && saveUrl.endsWith("/content")
+                ? `${saveUrl.slice(0, -"/content".length)}/zoho-office-session`
+                : undefined}
               canEdit={canEditContent}
               maxUploadBytes={maxUploadBytes}
               onDirtyChange={setOfficeDirty}
-              onSaved={async (updatedBlob) => {
+              onSaved={async (updatedBlob, updatedEtag) => {
                 setBlob(updatedBlob);
+                if (updatedEtag) setEtag(updatedEtag);
                 setInitialContentDraft(false);
                 await onSaved();
               }}

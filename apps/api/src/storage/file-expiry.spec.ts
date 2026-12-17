@@ -18,6 +18,7 @@ jest.mock('@nestjs/common', () => {
 import { validate } from 'class-validator';
 import { StorageService } from './storage.service';
 import { UpdateFileExpiryDto } from './storage.dto';
+import { fileEtag } from './file-etag';
 
 describe('personal file expiry', () => {
   const updateMany = jest.fn();
@@ -84,6 +85,7 @@ describe('personal file expiry', () => {
   it('returns a date-only expiresAt value in file listings', async () => {
     fileFindMany.mockResolvedValue([{
       id: 'file-id',
+      objectKey: 'owner-id/document-object',
       originalName: 'Passport.pdf',
       mimeType: 'application/pdf',
       sizeBytes: 10n,
@@ -99,6 +101,7 @@ describe('personal file expiry', () => {
       files: [{
         id: 'file-id',
         mimeType: 'application/pdf',
+        etag: fileEtag('owner-id/document-object'),
         sizeBytes: '10',
         folderId: null,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),

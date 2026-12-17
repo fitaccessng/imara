@@ -55,24 +55,70 @@ credentials are created.
 
 ## Office document editor
 
-The mobile app opens cloud-backed DOCX, XLSX, and PPTX files in ONLYOFFICE Docs. Device
-files must first be uploaded to IMARA Space. PDF viewing and annotation stay in IMARA's
-PDF.js-based editor; older Office formats and local files use the built-in editor or an
-installed device app.
+The mobile app uses Zoho Office Integrator for cloud-backed Word (`.docx` and other
+supported Writer formats), spreadsheet (`.xlsx`, `.xls`, `.csv`, and other supported
+Sheet formats), presentation (`.pptx`, `.ppt`, and other supported Show formats), and
+PDF editing/viewing. Device-only files continue to use local editors or an installed
+device app; save a file to IMARA before opening it in Zoho.
 
-The full Office editor is disabled unless all three settings are configured:
+Zoho is disabled until all of these backend environment variables are configured:
 
-- `ONLYOFFICE_DOCUMENT_SERVER_URL`: public HTTPS base URL for the ONLYOFFICE Docs server.
-- `ONLYOFFICE_API_PUBLIC_URL`: public HTTPS base URL for this API, reachable by the Docs
-  server for document downloads and save callbacks.
-- `ONLYOFFICE_JWT_SECRET`: a private shared signing secret of at least 32 characters,
-  configured on both the API and ONLYOFFICE Docs server.
+- `ZOHO_OFFICE_INTEGRATOR_API_KEY`: API key from the Zoho Office Integrator account.
+- `ZOHO_OFFICE_INTEGRATOR_REGION`: Zoho data centre: `com` (default), `eu`, `in`,
+  `au`, `jp`, `sa`, `ca`, or `com.cn`.
+- `ZOHO_OFFICE_INTEGRATOR_PUBLIC_API_URL`: public origin of this API, reachable by
+  Zoho for short-lived document reads and save callbacks. In local development, use a
+  public HTTPS tunnel.
+- `ZOHO_OFFICE_INTEGRATOR_CALLBACK_SECRET`: random server-only HMAC key of at least
+  32 characters for signed document URLs and save callbacks.
 
-Set these only in the API deployment's secret/environment settings, never in the mobile
-app or frontend build. The editor uses authenticated, short-lived document sessions and
-the API writes completed edits through its existing versioned file-storage path. Without
-the settings, unsupported file types, or an available Docs server, users can continue
-with the basic editor.
+Zoho's editor APIs use API-key authentication; an OAuth client is not required for
+this integration. Keep the API key and callback secret only in the API deployment
+secret manager or ignored API `.env`, never in the mobile app or frontend build. The
+API sends documents to Zoho using time-limited, signed IMARA URLs. Zoho returns edited
+content to the signed callback; IMARA validates access and the file's current ETag
+before replacing the existing object and recording its normal file version. Zoho is
+not the permanent file store.
+
+Writer and Sheet APIs have a 10 MB import limit; IMARA applies that conservative limit
+to all Zoho-supported formats and rejects larger files before creating a Zoho session.
+The available endpoints are:
+
+- `POST /api/v1/files/:fileId/zoho-office-session`
+- `POST /api/v1/workspaces/:workspaceId/files/:fileId/zoho-office-session`
+- `GET /api/v1/zoho-office/sessions/:sessionId` for save status
+- `GET /api/v1/zoho-office/document/:sessionId` for Zoho's short-lived signed read
+- `POST /api/v1/zoho-office/callback/:sessionId` for signed Zoho save callbacks
+
+The session endpoints use the existing personal/workspace permissions. Read-only
+workspace members receive a view-only Zoho session, and save callbacks still pass
+through IMARA's normal write permission, subscription, ETag, storage and version checks.
+Configure and deploy the forward Prisma migration before enabling the integration.
+Without Zoho account credentials and a reachable public API origin, editor creation
+returns a configuration error; no demo or simulated editor sessions are generated.
+
+### Saving edits to an existing file
+
+Personal files are updated with `PATCH /api/v1/files/:id/content`; workspace files use
+`PATCH /api/v1/workspaces/:workspaceId/files/:fileId/content`. Both routes require the
+normal authenticated file edit permissions and multipart field `file`. Include the
+current strong `ETag` in the `If-Match` request header. Obtain it from the file's `etag`
+field in the personal `GET /api/v1/files` or workspace
+`GET /api/v1/workspaces/:workspaceId/storage` response, or from the `ETag` header on the
+corresponding file download.
+
+A successful save keeps the existing file ID, replaces its current storage object, and
+returns the next ETag in both the response body and header. The previous contents are
+retained in file-version history (up to the existing ten-version retention limit).
+Personal history is available at `GET /api/v1/files/:id/versions` and can be restored
+with `POST /api/v1/files/:id/versions/:versionId/restore`. Workspace history uses
+`GET /api/v1/workspaces/:workspaceId/files/:fileId/versions` and
+`POST /api/v1/workspaces/:workspaceId/files/:fileId/versions/:versionId/restore`.
+Missing `If-Match` returns `428`, malformed ETags return `400`, and a stale ETag or
+concurrent save returns `412`; clients should reload before retrying rather than blindly
+resubmitting stale content. ETags are opaque generation tokens and do not expose storage
+object keys. Zoho saves use the editor session's base generation for the same
+stale-write protection and versioned replacement path.
 
 ## File requests
 

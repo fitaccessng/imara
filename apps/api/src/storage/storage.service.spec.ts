@@ -1,7 +1,13 @@
 jest.mock('@nestjs/common', () => {
-  class MockHttpException extends Error {}
+  class MockHttpException extends Error {
+    constructor(message?: string, readonly status?: number) {
+      super(message);
+    }
+  }
   return {
     Injectable: () => (target: unknown) => target,
+    HttpException: MockHttpException,
+    HttpStatus: { PRECONDITION_REQUIRED: 428, PRECONDITION_FAILED: 412 },
     BadRequestException: MockHttpException,
     ConflictException: MockHttpException,
     ForbiddenException: MockHttpException,
@@ -27,6 +33,7 @@ import { assertSameFileExtension, parseUploadDirectoryPath, StorageService } fro
 import { PrismaService } from '../prisma/prisma.service';
 import { ObjectStorageService } from './object-storage.service';
 import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
+import { fileEtag } from './file-etag';
 
 describe('replacement file extension validation', () => {
   it('accepts a matching extension regardless of case', () => {
@@ -61,6 +68,7 @@ describe('StorageService quota-safe uploads', () => {
     expiryDate: null,
     sizeBytes: 12n,
     folderId: null,
+    scanSourceFileId: null,
     workspaceId: null,
     eventId: null,
     status: StoredFileStatus.UPLOADING,
@@ -144,9 +152,6 @@ describe('StorageService quota-safe uploads', () => {
       delete: jest.fn().mockResolvedValue({}),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
-    onlyOfficeEditorSession: {
-      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-    },
   };
   const folderFindMany = jest.fn().mockResolvedValue([]);
   const storedFileFindMany = jest.fn().mockResolvedValue([]);
@@ -223,6 +228,7 @@ describe('StorageService quota-safe uploads', () => {
       canScanDocuments: true,
       advancedTeamManagement: false,
     });
+    jest.mocked(planCatalogue.requireFeature).mockResolvedValue(undefined);
     transactionClient.event.findUnique.mockResolvedValue({
       id: 'event-id',
       ownerUserId: 'owner-id',
@@ -272,7 +278,6 @@ describe('StorageService quota-safe uploads', () => {
     transactionClient.storedFileVersion.create.mockResolvedValue({});
     transactionClient.storedFileVersion.delete.mockResolvedValue({});
     transactionClient.storedFileVersion.deleteMany.mockResolvedValue({ count: 0 });
-    transactionClient.onlyOfficeEditorSession.updateMany.mockResolvedValue({ count: 1 });
     jest.mocked(prisma.storedFile.findFirst).mockReset();
     jest.mocked(prisma.storedFile.updateMany).mockResolvedValue({ count: 1 });
     storedFileFindMany.mockResolvedValue([]);
@@ -384,7 +389,7 @@ describe('StorageService quota-safe uploads', () => {
       size: 16,
       originalname: 'passport.pdf',
       mimetype: 'application/pdf',
-    });
+    }, undefined, fileEtag(fileRow.objectKey));
 
     expect(transactionClient.storedFile.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'file-id', objectKey: fileRow.objectKey }),
@@ -393,6 +398,48 @@ describe('StorageService quota-safe uploads', () => {
         ocrText: null,
       }),
     }));
+  });
+
+  it('requires a current ETag before replacing a personal file', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.docx',
+      status: StoredFileStatus.READY,
+    } as never);
+
+    await expect(service.replaceContent('owner-id', 'file-id', {
+      buffer: Buffer.from('new contents'),
+      size: 12,
+      originalname: 'report.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    })).rejects.toMatchObject({ status: 428 });
+
+    await expect(service.replaceContent('owner-id', 'file-id', {
+      buffer: Buffer.from('new contents'),
+      size: 12,
+      originalname: 'report.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    }, undefined, fileEtag('owner-id/stale-key'))).rejects.toMatchObject({ status: 412 });
+    expect(objects.putAndHash).not.toHaveBeenCalled();
+  });
+
+  it('rejects and cleans up a replacement if the file changes during storage upload', async () => {
+    jest.mocked(prisma.storedFile.findFirst).mockResolvedValue({
+      ...fileRow,
+      originalName: 'report.docx',
+      status: StoredFileStatus.READY,
+    } as never);
+    transactionClient.storedFile.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.replaceContent('owner-id', 'file-id', {
+      buffer: Buffer.from('new contents'),
+      size: 12,
+      originalname: 'report.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    }, undefined, fileEtag(fileRow.objectKey))).rejects.toMatchObject({ status: 412 });
+
+    expect(transactionClient.storedFileVersion.create).not.toHaveBeenCalled();
+    expect(objects.delete).toHaveBeenCalledTimes(1);
   });
 
   it('retains the previous object and bills only the ten newest revisions', async () => {
@@ -416,7 +463,7 @@ describe('StorageService quota-safe uploads', () => {
       size: 17,
       originalname: 'report.docx',
       mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
+    }, undefined, fileEtag(fileRow.objectKey));
 
     expect(transactionClient.storedFileVersion.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -464,7 +511,7 @@ describe('StorageService quota-safe uploads', () => {
       size: 17,
       originalname: 'report.docx',
       mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    })).rejects.toThrow('Storage limit reached');
+    }, undefined, fileEtag(fileRow.objectKey))).rejects.toThrow('Storage limit reached');
 
     expect(transactionClient.storedFileVersion.create).not.toHaveBeenCalled();
     expect(transactionClient.storedFile.updateMany).not.toHaveBeenCalled();
@@ -546,7 +593,7 @@ describe('StorageService quota-safe uploads', () => {
       size: 22,
       originalname: 'draft.docx',
       mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
+    }, undefined, fileEtag(fileRow.objectKey));
 
     expect(planCatalogue.requireFeature).not.toHaveBeenCalled();
     expect(transactionClient.storedFile.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -565,7 +612,7 @@ describe('StorageService quota-safe uploads', () => {
       size: 10,
       originalname: 'draft.docx',
       mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    })).rejects.toThrow('Document editing is not included');
+    }, undefined, fileEtag(fileRow.objectKey))).rejects.toThrow('Document editing is not included');
   });
 
   it('does not disclose files that are not owned, personal, ready, and active', async () => {
@@ -651,6 +698,53 @@ describe('StorageService quota-safe uploads', () => {
     expect(finalizedData?.contentHash).toMatch(/^[a-f0-9]{64}$/);
     expect(result).toEqual(expect.objectContaining({ id: 'file-id', name: 'passport.pdf', sizeBytes: '12' }));
     expect(result).not.toHaveProperty('objectKey');
+  });
+
+  it('links a scan artifact to an active personal source file', async () => {
+    transactionClient.storedFile.findFirst.mockResolvedValueOnce({
+      id: 'source-scan-id',
+      status: StoredFileStatus.READY,
+      deletedAt: null,
+    } as never);
+
+    await service.uploadScan('owner-id', {
+      buffer: Buffer.from('scan artifact'),
+      originalname: 'scan.pdf',
+      mimetype: 'application/pdf',
+      size: 13,
+    }, undefined, 'source-scan-id');
+
+    expect(transactionClient.storedFile.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'source-scan-id',
+        userId: 'owner-id',
+        workspaceId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    expect(transactionClient.storedFile.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ scanSourceFileId: 'source-scan-id' }),
+    }));
+  });
+
+  it.each([
+    ['another owner', null],
+    ['not ready', null],
+    ['deleted', null],
+  ])('rejects a personal scan source that is %s', async (_reason, source) => {
+    transactionClient.storedFile.findFirst.mockResolvedValueOnce(source as never);
+
+    await expect(service.uploadScan('owner-id', {
+      buffer: Buffer.from('scan artifact'),
+      originalname: 'scan.pdf',
+      mimetype: 'application/pdf',
+      size: 13,
+    }, undefined, 'source-scan-id')).rejects.toThrow('Source scan file not found');
+
+    expect(transactionClient.subscription.updateMany).not.toHaveBeenCalled();
+    expect(objects.putAndHash).not.toHaveBeenCalled();
   });
 
   it('stores encrypted uploads with opaque metadata and no plaintext name, MIME type, or content hash', async () => {

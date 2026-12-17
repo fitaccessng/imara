@@ -2835,7 +2835,33 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
 .word-find-replace label { display: grid; min-width: 150px; flex: 1; gap: 4px; color: #65756a; font-size: 10px; }
 .word-find-replace input { min-width: 0; min-height: 34px; border: 1px solid #dfe6e0; border-radius: 6px; padding: 0 9px; color: #263d4e; font: 12px var(--font-sans); }
 .word-find-replace > span { padding-bottom: 9px; color: #65756a; font-size: 11px; }
-.word-editor-readonly { border: 0; border-bottom: 1px solid #e8dfbf; background: #fffaf0; color: #735a21; padding: 11px 16px; }
+.word-editor-readonly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border: 0; border-bottom: 1px solid #e8dfbf; background: #fffaf0; color: #735a21; padding: 11px 16px; }
+.word-editor-readonly p { margin: 0; font-size: 12px; line-height: 1.5; }
+.word-editor-readonly > span { color: #735a21; font-size: 11px; }
+.word-editor-readonly .button { min-height: 36px; flex: none; }
+.zoho-office-editor { display: flex; width: 100%; height: 100%; min-height: 0; flex-direction: column; background: #f3f5f2; }
+.zoho-office-editor-header { display: flex; min-height: 62px; flex: none; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e1e8e2; background: #fff; padding: 9px 16px; }
+.zoho-office-editor-heading { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.zoho-office-editor-mark, .zoho-office-intro-mark { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border: 1px solid #d5e8d9; border-radius: 10px; background: #edf7ef; color: #168d34; font-size: 17px; font-weight: 750; }
+.zoho-office-editor-heading > div { display: grid; min-width: 0; gap: 3px; }
+.zoho-office-editor-heading strong { color: #173328; font-size: 12px; }
+.zoho-office-editor-heading span { color: #75847a; font-size: 10px; }
+.zoho-office-editor-actions { display: flex; flex: none; align-items: center; gap: 7px; }
+.zoho-office-editor-actions .button { min-height: 34px; padding: 0 10px; font-size: 11px; }
+.zoho-office-editor-actions a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.zoho-office-editor-frame { width: 100%; min-height: 0; flex: 1; border: 0; background: #fff; }
+.zoho-office-editor-loading { display: flex; min-height: 0; flex: 1; align-items: center; justify-content: center; gap: 10px; color: #607066; font-size: 12px; }
+.zoho-office-editor-error { flex: none; margin: 8px 12px 0; }
+.zoho-office-editor-footer { display: flex; min-height: 34px; flex: none; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #e1e8e2; background: #fff; padding: 6px 12px; color: #748278; font-size: 10px; }
+.zoho-office-editor-footer span { display: inline-flex; align-items: center; gap: 5px; }
+.zoho-office-editor-footer span:first-child svg { color: #168d34; }
+.zoho-office-intro { display: flex; width: min(660px, calc(100% - 40px)); min-height: 340px; flex: 1; flex-direction: column; align-items: flex-start; justify-content: center; margin: auto; padding: clamp(24px, 6vw, 64px); }
+.zoho-office-intro-mark { width: 48px; height: 48px; margin-bottom: 26px; border-radius: 13px; font-size: 21px; }
+.zoho-office-eyebrow { margin: 0 0 9px; color: #48885a; font-size: 10px; font-weight: 750; letter-spacing: .12em; }
+.zoho-office-intro h2 { max-width: 520px; margin: 0; color: #173328; font-size: clamp(22px, 3.2vw, 34px); font-weight: 650; letter-spacing: -.035em; line-height: 1.14; }
+.zoho-office-intro > p:not(.zoho-office-eyebrow) { max-width: 440px; margin: 14px 0 22px; color: #617168; font-size: 13px; line-height: 1.65; }
+.zoho-office-intro .button { min-height: 42px; display: inline-flex; align-items: center; gap: 7px; }
+.zoho-office-intro .zoho-office-intro-note { margin: 0 !important; color: #6b796f; font-size: 11px !important; }
 .docx-page-preview { position: relative; min-height: 0; flex: 1; overflow: auto; background: #e9edef; }
 .docx-preview-styles { display: none; }
 .docx-preview-loading { position: sticky; top: 12px; z-index: 3; width: fit-content; margin: 12px auto; border: 1px solid #e5eaf0; border-radius: 6px; background: #fff; padding: 9px 13px; color: #718096; font-size: 12px; text-align: center; }

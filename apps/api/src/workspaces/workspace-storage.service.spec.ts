@@ -1,7 +1,13 @@
 jest.mock('@nestjs/common', () => {
-  class MockHttpException extends Error {}
+  class MockHttpException extends Error {
+    constructor(message?: string, readonly status?: number) {
+      super(message);
+    }
+  }
   return {
     Injectable: () => (target: unknown) => target,
+    HttpException: MockHttpException,
+    HttpStatus: { PRECONDITION_REQUIRED: 428, PRECONDITION_FAILED: 412 },
     Logger: class { error() {} },
     BadRequestException: MockHttpException,
     ConflictException: MockHttpException,
@@ -16,6 +22,7 @@ import { NotFoundException } from '@nestjs/common';
 import { StoredFileStatus, WorkspaceRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ObjectStorageService } from '../storage/object-storage.service';
+import { fileEtag } from '../storage/file-etag';
 import { WorkspacesService } from './workspaces.service';
 import { WorkspaceStorageService } from './workspace-storage.service';
 
@@ -45,7 +52,6 @@ describe('workspace storage authorization', () => {
       delete: jest.fn().mockResolvedValue({}),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
-    onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   }));
 
   const service = new WorkspaceStorageService(
@@ -63,6 +69,69 @@ describe('workspace storage authorization', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('workspace scan source references', () => {
+    const createReservationHarness = (source: { id: string } | null) => {
+      const sourceFindFirst = jest.fn().mockResolvedValue(source);
+      const storedFileCreate = jest.fn().mockResolvedValue({ id: 'artifact-id' });
+      const workspaceUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const tx = {
+        folder: { findFirst: jest.fn() },
+        storedFile: { findFirst: sourceFindFirst, create: storedFileCreate },
+        workspace: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'workspace-a', storageUsedBytes: 0n, storageReservedBytes: 0n }),
+          updateMany: workspaceUpdateMany,
+        },
+        subscription: { findUnique: jest.fn().mockResolvedValue({ plan: 'FREE' }) },
+      };
+      const service = new WorkspaceStorageService(
+        {
+          $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+        } as unknown as PrismaService,
+        {} as ObjectStorageService,
+        {} as WorkspacesService,
+        {
+          currentPlan: jest.fn().mockResolvedValue('FREE'),
+          getEntitlements: jest.fn().mockResolvedValue({ storageLimitBytes: 100n }),
+          requireFeature: jest.fn().mockResolvedValue(undefined),
+        } as never,
+        {} as never,
+      );
+      return { service, sourceFindFirst, storedFileCreate, workspaceUpdateMany };
+    };
+
+    it('links an active source from the same workspace to the new artifact', async () => {
+      const harness = createReservationHarness({ id: 'source-scan-id' });
+
+      await (harness.service as any).reserve(
+        'workspace-a', 'uploader-a', 'owner-a', undefined, 12n, undefined, false, 'source-scan-id',
+      );
+
+      expect(harness.sourceFindFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'source-scan-id',
+          workspaceId: 'workspace-a',
+          status: StoredFileStatus.READY,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      expect(harness.storedFileCreate).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ scanSourceFileId: 'source-scan-id' }),
+      }));
+    });
+
+    it('rejects a workspace source that is missing, inactive, or belongs to another workspace', async () => {
+      const harness = createReservationHarness(null);
+
+      await expect((harness.service as any).reserve(
+        'workspace-a', 'uploader-a', 'owner-a', undefined, 12n, undefined, false, 'source-scan-id',
+      )).rejects.toThrow('Source scan file not found');
+
+      expect(harness.workspaceUpdateMany).not.toHaveBeenCalled();
+      expect(harness.storedFileCreate).not.toHaveBeenCalled();
+    });
   });
 
   const snapshot = (
@@ -88,6 +157,49 @@ describe('workspace storage authorization', () => {
     });
 
     expect(fileFindMany).not.toHaveBeenCalled();
+  });
+
+  it('requires a current ETag before replacing workspace file content', async () => {
+    fileFindFirst.mockResolvedValue({
+      id: 'workspace-file',
+      userId: 'owner-a',
+      folderId: null,
+      objectKey: 'workspaces/workspace-a/opaque-object',
+      originalName: 'report.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      sizeBytes: 12n,
+      contentHash: null,
+      initialContentDraft: false,
+      encrypted: false,
+      eventId: null,
+    });
+    authorizeWorkspace.mockResolvedValue({ role: WorkspaceRole.OWNER });
+
+    await expect(service.replaceContent(
+      'workspace-a',
+      'owner-a',
+      'workspace-file',
+      {
+        buffer: Buffer.from('new contents'),
+        size: 12,
+        originalname: 'report.docx',
+        mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+    )).rejects.toMatchObject({ status: 428 });
+
+    await expect(service.replaceContent(
+      'workspace-a',
+      'owner-a',
+      'workspace-file',
+      {
+        buffer: Buffer.from('new contents'),
+        size: 12,
+        originalname: 'report.docx',
+        mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+      undefined,
+      fileEtag('workspaces/workspace-a/stale-object'),
+    )).rejects.toMatchObject({ status: 412 });
   });
 
   it('batches version reads for claimed stale workspace files', async () => {
@@ -477,7 +589,6 @@ describe('workspace storage authorization', () => {
         create: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
-      onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       auditLog: { create: auditCreate },
     };
     const prisma = {
@@ -516,6 +627,7 @@ describe('workspace storage authorization', () => {
       'file-a',
       { buffer: Buffer.from('edit'), size: 4, originalname: 'Plan.xlsx', mimetype: file.mimeType },
       'Edited 2 spreadsheet cells: Sheet1!A1, Sheet1!B2',
+      fileEtag(file.objectKey),
     )).resolves.toMatchObject({ id: 'file-a', name: 'Plan.xlsx' });
 
     expect(tx.storedFile.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -570,7 +682,6 @@ describe('workspace storage authorization', () => {
           create: versionCreate,
           deleteMany: versionDeleteMany,
         },
-        onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         auditLog: { create: jest.fn().mockResolvedValue({}) },
       };
       const prisma = {
@@ -607,7 +718,7 @@ describe('workspace storage authorization', () => {
         size: 15,
         originalname: 'Plan.xlsx',
         mimetype: file.mimeType,
-      });
+      }, undefined, fileEtag(file.objectKey));
 
       expect(versionCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({ objectKey: file.objectKey, sizeBytes: 4n }),
@@ -650,7 +761,6 @@ describe('workspace storage authorization', () => {
         create: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
-      onlyOfficeEditorSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       auditLog: { create: auditCreate },
     };
     const plans = {
@@ -689,6 +799,8 @@ describe('workspace storage authorization', () => {
         originalname: 'Plan.xlsx',
         mimetype: file.mimeType,
       },
+      undefined,
+      fileEtag(file.objectKey),
     );
 
     expect(authorizeFolder).toHaveBeenCalledWith('workspace-a', 'staff-a', 'folder-a', 'uploadFiles');
@@ -712,6 +824,8 @@ describe('workspace storage authorization', () => {
         originalname: 'Plan.xlsx',
         mimetype: file.mimeType,
       },
+      undefined,
+      fileEtag(file.objectKey),
     )).rejects.toThrow('Document editing is not included');
 
     fileFindFirst.mockResolvedValueOnce({ ...file, initialContentDraft: false });
@@ -725,6 +839,8 @@ describe('workspace storage authorization', () => {
         originalname: 'Plan.xlsx',
         mimetype: file.mimeType,
       },
+      undefined,
+      fileEtag(file.objectKey),
     )).rejects.toThrow('Document editing is not included');
   });
 

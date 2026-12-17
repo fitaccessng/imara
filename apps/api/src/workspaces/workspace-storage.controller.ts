@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post,
+  Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post,
   Put, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -119,7 +119,7 @@ export class WorkspaceStorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.upload(workspaceId, req.auth.userId, file, dto.folderId);
+    return this.storage.upload(workspaceId, req.auth.userId, file, dto.folderId, undefined, false, false, dto.scanSourceFileId);
   }
 
   @Post('files/editor-drafts')
@@ -131,7 +131,7 @@ export class WorkspaceStorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.upload(workspaceId, req.auth.userId, file, dto.folderId, undefined, false, true);
+    return this.storage.upload(workspaceId, req.auth.userId, file, dto.folderId, undefined, false, true, dto.scanSourceFileId);
   }
 
   @Post('files/scan')
@@ -143,7 +143,7 @@ export class WorkspaceStorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.uploadScan(workspaceId, req.auth.userId, file, dto.folderId);
+    return this.storage.uploadScan(workspaceId, req.auth.userId, file, dto.folderId, dto.scanSourceFileId);
   }
 
   @Patch('files/:fileId/content')
@@ -154,8 +154,14 @@ export class WorkspaceStorageController {
     @Param('fileId', ParseUUIDPipe) fileId: string,
     @UploadedFile() file: UploadInput,
     @Body() dto: ReplaceFileContentDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.storage.replaceContent(workspaceId, req.auth.userId, fileId, file, dto.changeSummary);
+    return this.storage.replaceContent(workspaceId, req.auth.userId, fileId, file, dto.changeSummary, ifMatch)
+      .then((result) => {
+        response.setHeader('ETag', result.etag);
+        return result;
+      });
   }
 
   @Get('files/:fileId/versions')
@@ -189,6 +195,7 @@ export class WorkspaceStorageController {
     response.setHeader('Content-Disposition', `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('ETag', file.etag);
     file.body.pipe(response);
   }
 

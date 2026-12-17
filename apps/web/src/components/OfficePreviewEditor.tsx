@@ -7,14 +7,18 @@ import { DocxPagePreview } from "../document-tools/DocxPagePreview";
 import { PlanLimitMessage } from "./PlanLimitMessage";
 import type { ViewableFile } from "./FileViewerModal";
 import { colorHex, halfPointSize } from "./wordFormatting";
+import { ZohoOfficeEditor } from "./ZohoOfficeEditor";
 
 interface OfficePreviewEditorProps {
   file: Pick<ViewableFile, "name" | "mimeType" | "initialContentDraft">;
   blob: Blob;
+  etag?: string;
   saveUrl: string;
+  readUrl?: string;
+  editorSessionUrl?: string;
   canEdit: boolean;
   maxUploadBytes?: number;
-  onSaved: (updatedBlob: Blob) => Promise<void>;
+  onSaved: (updatedBlob: Blob, etag?: string) => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   onSave?: (updatedBlob: Blob, changeSummary: string) => Promise<void>;
 }
@@ -501,7 +505,7 @@ async function loadOfficePreview(file: Pick<ViewableFile, "name" | "mimeType">, 
       paragraphHtml: Array.from(xml.getElementsByTagNameNS("*", "p"), wordParagraphHtml),
       paragraphXml: await documentXml.async("text"),
       wordReadOnlyReason: unsupported || pageBreak || hasAdvancedFormatting
-        ? `Editing is disabled to protect this document’s ${unsupported?.[1] ?? (pageBreak ? "manual page breaks" : "advanced formatting")}. Download it to make changes in a compatible editor, then upload the edited version.`
+        ? `This document contains ${unsupported?.[1] ?? (pageBreak ? "manual page breaks" : "advanced formatting")} that needs a full document editor to keep its original layout.`
         : undefined,
     };
   }
@@ -545,7 +549,7 @@ function displayCell(cell: SpreadsheetCell | undefined, raw = false): string {
   return cell.v === undefined || cell.v === null ? "" : String(cell.v);
 }
 
-export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadBytes, onSaved, onDirtyChange, onSave }: OfficePreviewEditorProps) {
+export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editorSessionUrl, canEdit, maxUploadBytes, onSaved, onDirtyChange, onSave }: OfficePreviewEditorProps) {
   const [preview, setPreview] = useState<OfficePreviewData | null>(null);
   const [activeSheet, setActiveSheet] = useState("");
   const [editing, setEditing] = useState(() =>
@@ -573,9 +577,12 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   const [replaceFeedback, setReplaceFeedback] = useState("");
   const [pasteFeedback, setPasteFeedback] = useState("");
   const [wordPageCount, setWordPageCount] = useState(1);
+  const [zohoEditing, setZohoEditing] = useState(false);
   const wordEditorRef = useRef<HTMLDivElement>(null);
   const wordPageRef = useRef<HTMLElement>(null);
   const wordSelectionRef = useRef<Range | null>(null);
+  const etagRef = useRef(etag ?? "");
+  etagRef.current = etag ?? etagRef.current;
 
   const extension = extensionOf(file.name);
   const spreadsheet = ["csv", "tsv", "xls", "xlsx"].includes(extension);
@@ -780,7 +787,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
     let active = true;
     setPreview(null);
     setError("");
-    if (pdf) return () => { active = false; };
+    if (pdf || extension === "doc") return () => { active = false; };
 
     void loadOfficePreview(file, blob)
       .then((result) => {
@@ -804,7 +811,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
         if (active) setError(reason instanceof Error ? reason.message : "This file could not be previewed.");
       });
     return () => { active = false; };
-  }, [file, blob, canEdit, pdf]);
+  }, [file, blob, canEdit, extension, pdf]);
 
   useEffect(() => {
     if (editing && preview?.paragraphs && wordEditorRef.current) {
@@ -1049,6 +1056,7 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
   }
 
   async function upload(updatedBlob: Blob, changeSummary: string) {
+    let updatedEtag: string | undefined;
     if (onSave) {
       await onSave(updatedBlob, changeSummary);
     } else {
@@ -1062,9 +1070,22 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
       const body = new FormData();
       body.append("file", updatedFile);
       body.append("changeSummary", changeSummary.slice(0, 200));
-      await apiRequest(saveUrl, { method: "PATCH", body });
+      if (!etagRef.current || !/^"[a-f0-9]{64}"$/.test(etagRef.current)) {
+        throw new Error("The current file version could not be verified. Reload the document before saving.");
+      }
+      const result = await apiRequest<unknown>(saveUrl, {
+        method: "PATCH",
+        body,
+        headers: { "If-Match": etagRef.current },
+      });
+      if (typeof result !== "object" || result === null || Array.isArray(result) || !("etag" in result)
+        || typeof result.etag !== "string" || !/^"[a-f0-9]{64}"$/.test(result.etag)) {
+        throw new Error("The server did not confirm the saved file version. Reload the document before saving again.");
+      }
+      updatedEtag = result.etag;
+      etagRef.current = updatedEtag;
     }
-    await onSaved(updatedBlob);
+    await onSaved(updatedBlob, updatedEtag);
   }
 
   async function saveTextDocument() {
@@ -1252,6 +1273,17 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
     }
   }
 
+  if (zohoEditing && editorSessionUrl && readUrl && ["doc", "docx"].includes(extension)) {
+    return <ZohoOfficeEditor
+      sessionUrl={editorSessionUrl}
+      readUrl={readUrl}
+      documentName={file.name}
+      onSaved={onSaved}
+      onDirtyChange={onDirtyChange}
+      onClose={() => setZohoEditing(false)}
+    />;
+  }
+
   if (pdf) {
     const totalPdfPages = pdfPageCount + pdfPagesToAdd;
     return (
@@ -1359,6 +1391,22 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
     );
   }
 
+  if (extension === "doc") {
+    return (
+      <div className="office-preview office-document-preview">
+        <div className="zoho-office-intro">
+          <span className="zoho-office-intro-mark" aria-hidden="true">W</span>
+          <p className="zoho-office-eyebrow">WORD DOCUMENT</p>
+          <h2>Keep your document looking the way it was designed.</h2>
+          <p>This older Word format needs a full document editor. Open it here to edit the text, tables, and layout together.</p>
+          {canEdit && editorSessionUrl && readUrl
+            ? <button className="button button-green" type="button" onClick={() => setZohoEditing(true)}><Pencil size={15} />Edit document</button>
+            : <p className="zoho-office-intro-note">{canEdit ? "Connect to the internet to edit this document while preserving its formatting." : "You have view-only access to this document."}</p>}
+        </div>
+      </div>
+    );
+  }
+
   if (preview?.paragraphs) {
     return (
       <div className="office-preview office-document-preview">
@@ -1429,7 +1477,12 @@ export function OfficePreviewEditor({ file, blob, saveUrl, canEdit, maxUploadByt
             <button className="button button-outline word-editor-cancel" onClick={() => { setEditing(false); setHasEdits(false); setPasteFeedback(""); }} disabled={busy}><X size={15} /><span>Cancel</span></button>
           </> : <button className="button button-outline" onClick={() => { setPasteFeedback(""); setEditing(true); setHasEdits(false); }}><Pencil size={15} />Edit document</button>}
         </div>}
-        {preview.wordReadOnlyReason && <p className="office-preview-hint word-editor-readonly" role="status">{preview.wordReadOnlyReason}</p>}
+        {preview.wordReadOnlyReason && <div className="word-editor-readonly" role="status">
+          <p>{preview.wordReadOnlyReason}</p>
+          {canEdit && editorSessionUrl && readUrl
+            ? <button className="button button-green" type="button" onClick={() => setZohoEditing(true)}><Pencil size={15} />Edit while preserving formatting</button>
+            : <span>{canEdit ? "Connect to the internet to edit this document while preserving its formatting." : "You have view-only access to this document."}</span>}
+        </div>}
         {error && <p className="form-alert office-preview-error" role="alert"><PlanLimitMessage message={error} /></p>}
         {editing && findReplaceOpen && <div className="word-find-replace" role="group" aria-label="Find and replace text">
           <label><span>Find</span><input value={findText} onChange={(event) => setFindText(event.target.value)} placeholder="Text to find" /></label>

@@ -5,6 +5,7 @@ jest.mock('@nestjs/common', () => {
     Controller: decorator,
     Delete: decorator,
     Get: decorator,
+    Headers: decorator,
     HttpCode: decorator,
     HttpStatus: { CREATED: 201, NO_CONTENT: 204, OK: 200 },
     Injectable: decorator,

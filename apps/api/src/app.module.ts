@@ -23,7 +23,7 @@ import { ReferralsModule } from './referrals/referrals.module';
 import { NotesModule } from './notes/notes.module';
 import { InsightsModule } from './insights/insights.module';
 import { DocumentsModule } from './documents/documents.module';
-import { OnlyOfficeModule } from './onlyoffice/onlyoffice.module';
+import { ZohoOfficeModule } from './zoho-office/zoho-office.module';
 import { ScannerModule } from './scanner/scanner.module';
 import { HealthController } from './health.controller';
 import { ApiErrorLoggingInterceptor } from './api-error-logging.interceptor';
@@ -57,7 +57,7 @@ import { DeviceBackupsModule } from './device-backups/device-backups.module';
     NotesModule,
     InsightsModule,
     DocumentsModule,
-    OnlyOfficeModule,
+    ZohoOfficeModule,
     ScannerModule,
   ],
   controllers: [HealthController],

@@ -993,7 +993,7 @@ model StoredFile {
   vaultMigrationUploads       VaultMigrationUpload[]     @relation("VaultMigrationSource")
   vaultUploadedAs             VaultMigrationUpload?      @relation("VaultUploadedFile")
   versions                   StoredFileVersion[]
-  onlyOfficeSessions         OnlyOfficeEditorSession[]
+  zohoOfficeSessions         ZohoOfficeEditorSession[]
   encryptedMetadata          String?                    @db.Text
   encryptionNonce            String?                    @db.VarChar(128)
   encryptedFileKeyEnvelope   String?                    @db.Text
@@ -1100,18 +1100,21 @@ model PersonalBackupRestoreReservation {
   @@index([userId, expiresAt])
 }
 
-model OnlyOfficeEditorSession {
-  id                String     @id @default(uuid()) @db.Uuid
-  storedFileId      String     @db.Uuid
-  userId            String     @db.Uuid
-  workspaceId       String?    @db.Uuid
-  documentKey       String     @unique @db.VarChar(128)
-  baseObjectKey     String     @db.VarChar(512)
-  lastCallbackId    String?    @db.Char(64)
-  completedAt       DateTime?
-  expiresAt         DateTime
-  createdAt         DateTime   @default(now())
-  storedFile        StoredFile @relation(fields: [storedFileId], references: [id], onDelete: Cascade)
+model ZohoOfficeEditorSession {
+  id            String     @id @default(uuid()) @db.Uuid
+  storedFileId  String     @db.Uuid
+  userId        String     @db.Uuid
+  workspaceId   String?    @db.Uuid
+  baseObjectKey String     @db.VarChar(512)
+  originalName  String     @db.VarChar(255)
+  mimeType      String     @db.VarChar(255)
+  canEdit       Boolean    @default(true)
+  lastSaveHash  String?    @db.Char(64)
+  lastSavedAt   DateTime?
+  lastSaveError String?    @db.VarChar(255)
+  expiresAt     DateTime
+  createdAt     DateTime   @default(now())
+  storedFile    StoredFile @relation(fields: [storedFileId], references: [id], onDelete: Cascade)
 
   @@index([storedFileId, expiresAt])
   @@index([expiresAt])

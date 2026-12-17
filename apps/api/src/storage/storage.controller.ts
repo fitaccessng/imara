@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -192,7 +193,7 @@ export class StorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.upload(req.auth.userId, file, dto.folderId);
+    return this.storage.upload(req.auth.userId, file, dto.folderId, undefined, undefined, undefined, false, undefined, dto.scanSourceFileId);
   }
 
   @Post('files/editor-drafts')
@@ -204,7 +205,7 @@ export class StorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.upload(req.auth.userId, file, dto.folderId, undefined, undefined, undefined, true);
+    return this.storage.upload(req.auth.userId, file, dto.folderId, undefined, undefined, undefined, true, undefined, dto.scanSourceFileId);
   }
 
   @Post('files/scan')
@@ -215,7 +216,7 @@ export class StorageController {
     @UploadedFile() file: UploadInput,
     @Body() dto: UploadFileDto,
   ) {
-    return this.storage.uploadScan(req.auth.userId, file, dto.folderId);
+    return this.storage.uploadScan(req.auth.userId, file, dto.folderId, dto.scanSourceFileId);
   }
 
   @Patch('files/:id/content')
@@ -226,8 +227,14 @@ export class StorageController {
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @UploadedFile() file: UploadInput,
     @Body() dto: ReplaceFileContentDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.storage.replaceContent(req.auth.userId, id, file, dto.changeSummary);
+    return this.storage.replaceContent(req.auth.userId, id, file, dto.changeSummary, ifMatch)
+      .then((result) => {
+        response.setHeader('ETag', result.etag);
+        return result;
+      });
   }
 
   @Get('files/:id/download')
@@ -241,6 +248,7 @@ export class StorageController {
     response.setHeader('Content-Disposition', `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('ETag', file.etag);
     file.body.pipe(response);
   }
 

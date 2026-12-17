@@ -12,13 +12,13 @@ import {
   hashUploadInput,
   isUploadInput,
   MAX_STORED_FILE_VERSIONS,
-  OnlyOfficeSaveContext,
   UploadInput,
 } from '../storage/storage.service';
 import { WorkspacesService } from './workspaces.service';
 import { PlanCatalogueService } from '../subscriptions/plan-catalogue.service';
 import { assertPlanFileSize, getPlanLimitMessage } from '../subscriptions/plan-entitlements';
 import { WorkspaceSubscriptionService } from '../subscriptions/workspace-subscription.service';
+import { assertFileIfMatch, fileEtag, throwFilePreconditionFailed } from '../storage/file-etag';
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
 
@@ -68,6 +68,7 @@ export class WorkspaceStorageService {
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
+          objectKey: true,
           userId: true,
           originalName: true,
           mimeType: true,
@@ -90,11 +91,12 @@ export class WorkspaceStorageService {
     }
     return {
       workspaceId, folderId: folderId ?? null, folders: visibleFolders,
-      files: files.map(({ originalName, sizeBytes, userId: uploaderId, initialContentDraft, ...file }) => ({
+      files: files.map(({ objectKey, originalName, sizeBytes, userId: uploaderId, initialContentDraft, ...file }) => ({
         ...file,
         ...(initialContentDraft && uploaderId === userId ? { initialContentDraft: true } : {}),
         name: originalName,
         sizeBytes: sizeBytes.toString(),
+        etag: fileEtag(objectKey),
       })),
     };
   }
@@ -374,11 +376,24 @@ export class WorkspaceStorageService {
     size: bigint,
     requiredFeature?: 'canEditDocuments' | 'canScanDocuments',
     initialContentDraft = false,
+    scanSourceFileId?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
       if (folderId) {
         const folder = await tx.folder.findFirst({ where: { id: folderId, workspaceId }, select: { id: true } });
         if (!folder) throw new NotFoundException('Folder not found');
+      }
+      if (scanSourceFileId) {
+        const source = await tx.storedFile.findFirst({
+          where: {
+            id: scanSourceFileId,
+            workspaceId,
+            status: StoredFileStatus.READY,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (!source) throw new NotFoundException('Source scan file not found');
       }
       const workspace = await tx.workspace.findUnique({ where: { id: workspaceId } });
       if (!workspace) throw new NotFoundException('Workspace not found');
@@ -408,7 +423,7 @@ export class WorkspaceStorageService {
           workspaceId, userId: uploaderId, folderId: folderId ?? null,
           objectKey: `${ownerId}/workspaces/${workspaceId}/${randomUUID()}`, originalName: 'pending',
           mimeType: 'application/octet-stream', sizeBytes: size, status: StoredFileStatus.UPLOADING,
-          initialContentDraft,
+          initialContentDraft, scanSourceFileId: scanSourceFileId ?? null,
         },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -484,6 +499,7 @@ export class WorkspaceStorageService {
     requiredFeature?: 'canEditDocuments' | 'canScanDocuments',
     systemGenerated = false,
     initialContentDraft = false,
+    scanSourceFileId?: string,
   ) {
     await this.workspaceSubscriptions.requireWriteAccess(workspaceId);
     if (!isUploadInput(file)) {
@@ -510,6 +526,7 @@ export class WorkspaceStorageService {
       size,
       requiredFeature,
       initialContentDraft,
+      scanSourceFileId,
     );
     const originalName = this.name(file.originalname);
     const mimeType = (file.mimetype || 'application/octet-stream').slice(0, 255);
@@ -575,7 +592,13 @@ export class WorkspaceStorageService {
     );
   }
 
-  async uploadScan(workspaceId: string, userId: string, file: UploadInput, folderId?: string) {
+  async uploadScan(
+    workspaceId: string,
+    userId: string,
+    file: UploadInput,
+    folderId?: string,
+    scanSourceFileId?: string,
+  ) {
     const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
     const subscription = await this.prisma.subscription.findUnique({
       where: { userId: member.workspace.ownerUserId },
@@ -583,7 +606,7 @@ export class WorkspaceStorageService {
     if (!subscription) throw new NotFoundException('Subscription not found');
     const plan = await this.plans.currentPlan(subscription);
     await this.plans.requireFeature(plan, 'canScanDocuments');
-    return this.upload(workspaceId, userId, file, folderId, 'canScanDocuments');
+    return this.upload(workspaceId, userId, file, folderId, 'canScanDocuments', false, false, scanSourceFileId);
   }
 
   async replaceContent(
@@ -592,7 +615,7 @@ export class WorkspaceStorageService {
     fileId: string,
     replacement: UploadInput,
     changeSummary?: string,
-    onlyOffice?: OnlyOfficeSaveContext,
+    expectedEtag?: string,
   ) {
     await this.workspaceSubscriptions.requireWriteAccess(workspaceId);
     if (!isUploadInput(replacement)) {
@@ -600,9 +623,8 @@ export class WorkspaceStorageService {
     }
     if (replacement.size < 1) throw new PayloadTooLargeException('Empty files are not supported');
     const current = await this.authorizedFile(workspaceId, userId, fileId, 'editFiles', true);
-    if (onlyOffice && current.objectKey !== onlyOffice.expectedObjectKey) {
-      throw new ConflictException('This file changed while you were editing. Reload it and try again.');
-    }
+    assertFileIfMatch(expectedEtag);
+    if (expectedEtag !== fileEtag(current.objectKey)) throwFilePreconditionFailed();
     assertSameFileExtension(current.originalName, replacement.originalname);
     const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
     const uploaderSubscription = await this.prisma.subscription.findUnique({ where: { userId } });
@@ -668,7 +690,6 @@ export class WorkspaceStorageService {
             objectKey: current.objectKey,
             sizeBytes: current.sizeBytes,
             initialContentDraft: current.initialContentDraft,
-            ...(onlyOffice ? { objectKey: onlyOffice.expectedObjectKey } : {}),
           },
           data: {
             objectKey: nextKey,
@@ -679,7 +700,7 @@ export class WorkspaceStorageService {
             initialContentDraft: false,
           },
         });
-        if (!updated.count) throw new ConflictException('This file changed while you were editing. Reload it and try again.');
+        if (!updated.count) throwFilePreconditionFailed();
         await tx.storedFileVersion.create({
           data: {
             storedFileId: current.id,
@@ -694,23 +715,6 @@ export class WorkspaceStorageService {
           await tx.storedFileVersion.deleteMany({
             where: { id: { in: prunedVersions.map((version) => version.id) }, storedFileId: current.id },
           });
-        }
-        if (onlyOffice) {
-          const session = await tx.onlyOfficeEditorSession.updateMany({
-            where: {
-              id: onlyOffice.sessionId,
-              storedFileId: current.id,
-              baseObjectKey: onlyOffice.expectedObjectKey,
-              expiresAt: { gt: new Date() },
-              completedAt: null,
-            },
-            data: {
-              baseObjectKey: nextKey,
-              lastCallbackId: onlyOffice.callbackId,
-              ...(onlyOffice.complete ? { completedAt: new Date() } : {}),
-            },
-          });
-          if (!session.count) throw new ConflictException('This ONLYOFFICE editing session is no longer active.');
         }
         await tx.auditLog.create({
           data: {
@@ -747,29 +751,40 @@ export class WorkspaceStorageService {
       name: current.originalName,
       mimeType: contentType,
       sizeBytes: nextSize.toString(),
+      etag: fileEtag(nextKey),
     };
   }
 
-  async getOnlyOfficeDocument(workspaceId: string, userId: string, fileId: string) {
-    await this.workspaceSubscriptions.requireWriteAccess(workspaceId);
-    const file = await this.authorizedFile(workspaceId, userId, fileId, 'editFiles', true);
-    await this.authorizedFile(workspaceId, userId, fileId, 'downloadFiles');
+  async getZohoOfficeDocument(workspaceId: string, userId: string, fileId: string) {
+    const file = await this.authorizedFile(workspaceId, userId, fileId, 'downloadFiles');
     if (file.encrypted || file.eventId) {
-      throw new BadRequestException('This file cannot be opened in ONLYOFFICE.');
+      throw new BadRequestException('This file cannot be opened in Zoho Office Integrator.');
     }
     const member = await this.workspaces.authorizeWorkspace(workspaceId, userId);
     const isInitialWrite = file.initialContentDraft && file.userId === userId;
+    let canEdit = member.role === WorkspaceRole.OWNER || member.role === WorkspaceRole.ADMIN || isInitialWrite;
+    if (!canEdit && file.folderId) {
+      try {
+        await this.allowedFolder(workspaceId, userId, file.folderId, 'editFiles');
+        canEdit = true;
+      } catch (error) {
+        if (!(error instanceof NotFoundException)) throw error;
+      }
+    }
+    if (canEdit) await this.workspaceSubscriptions.requireWriteAccess(workspaceId);
     const subscription = await this.prisma.subscription.findUnique({
       where: { userId: member.workspace.ownerUserId },
     });
     if (!subscription) throw new NotFoundException('Subscription not found');
     const plan = await this.plans.currentPlan(subscription);
-    const uploaderSubscription = await this.prisma.subscription.findUnique({ where: { userId } });
-    if (!uploaderSubscription) throw new NotFoundException('Subscription not found');
-    const uploaderPlan = await this.plans.currentPlan(uploaderSubscription);
-    assertPlanFileSize(uploaderPlan, Number(file.sizeBytes));
-    if (!isInitialWrite) await this.plans.requireFeature(plan, 'canEditDocuments');
-    return file;
+    if (canEdit) {
+      const uploaderSubscription = await this.prisma.subscription.findUnique({ where: { userId } });
+      if (!uploaderSubscription) throw new NotFoundException('Subscription not found');
+      const uploaderPlan = await this.plans.currentPlan(uploaderSubscription);
+      assertPlanFileSize(uploaderPlan, Number(file.sizeBytes));
+      if (!isInitialWrite) await this.plans.requireFeature(plan, 'canEditDocuments');
+    }
+    return { ...file, canEdit };
   }
 
   async listVersions(workspaceId: string, userId: string, fileId: string) {
@@ -887,7 +902,34 @@ export class WorkspaceStorageService {
     try {
       const object = await this.objects.get(file.objectKey);
       await this.audit(workspaceId, userId, 'FILE_DOWNLOADED', 'StoredFile', fileId);
-      return { ...object, name: file.originalName, contentType: file.mimeType };
+      return { ...object, name: file.originalName, contentType: file.mimeType, etag: fileEtag(file.objectKey) };
+    } catch (error) {
+      if (error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
+      throw new ServiceUnavailableException('File storage is temporarily unavailable.');
+    }
+  }
+
+  async downloadZohoOfficeDocument(workspaceId: string, userId: string, fileId: string, expectedObjectKey: string) {
+    const authorized = await this.authorizedFile(workspaceId, userId, fileId, 'downloadFiles');
+    if (authorized.objectKey !== expectedObjectKey) {
+      throw new ConflictException('The document changed. Reopen the latest version before editing.');
+    }
+    const file = await this.prisma.storedFile.findFirst({
+      where: {
+        id: fileId,
+        workspaceId,
+        objectKey: expectedObjectKey,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+        eventId: null,
+      },
+      select: { originalName: true, mimeType: true, encrypted: true },
+    });
+    if (!file || file.encrypted) throw new NotFoundException('File not found');
+    try {
+      const object = await this.objects.get(expectedObjectKey);
+      await this.audit(workspaceId, userId, 'FILE_DOWNLOADED', 'StoredFile', fileId);
+      return { ...object, name: file.originalName, contentType: file.mimeType, etag: fileEtag(expectedObjectKey) };
     } catch (error) {
       if (error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
       throw new ServiceUnavailableException('File storage is temporarily unavailable.');

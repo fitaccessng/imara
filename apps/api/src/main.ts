@@ -22,8 +22,8 @@ async function bootstrap() {
     origin: origins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'sentry-trace', 'baggage'],
-    exposedHeaders: ['X-Request-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'If-Match', 'sentry-trace', 'baggage'],
+    exposedHeaders: ['X-Request-Id', 'ETag'],
   });
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;

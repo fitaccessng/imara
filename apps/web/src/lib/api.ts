@@ -119,7 +119,7 @@ export async function apiRequest<T>(
   return payload as T;
 }
 
-export async function apiBlob(path: string, headers?: HeadersInit): Promise<Blob> {
+async function fetchApiBlob(path: string, headers?: HeadersInit): Promise<Response> {
   const response = await fetchApi(path, { headers });
   if (!response.ok) {
     reportExpiredSession(response.status);
@@ -135,7 +135,20 @@ export async function apiBlob(path: string, headers?: HeadersInit): Promise<Blob
     const message = responseErrorMessage(payload, response.status, "Unable to load this file. Please try again.");
     throw new ApiError(message, response.status);
   }
-  return response.blob();
+  return response;
+}
+
+export async function apiBlob(path: string, headers?: HeadersInit): Promise<Blob> {
+  return (await fetchApiBlob(path, headers)).blob();
+}
+
+export async function apiBlobWithEtag(path: string, headers?: HeadersInit): Promise<{ blob: Blob; etag: string }> {
+  const response = await fetchApiBlob(path, headers);
+  const etag = response.headers.get("ETag");
+  if (!etag || !/^"[a-f0-9]{64}"$/.test(etag)) {
+    throw new Error("The file version could not be verified. Refresh the file list and try again.");
+  }
+  return { blob: await response.blob(), etag };
 }
 
 export async function downloadFile(

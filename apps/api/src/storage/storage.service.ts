@@ -19,18 +19,12 @@ import { getPlanLimitMessage } from '../subscriptions/plan-entitlements';
 import { UpdateFileExpiryDto, UpdateFileOrganizationDto } from './storage.dto';
 import { assertPlanFileSize } from '../subscriptions/plan-entitlements';
 import { creditAmbassadorActivation } from '../referrals/ambassador-referrals.service';
+import { assertFileIfMatch, fileEtag, throwFilePreconditionFailed } from './file-etag';
 
 const RESERVATION_TTL_MS = 60 * 60 * 1000;
 const HARD_MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 export const MAX_STORED_FILE_VERSIONS = 10;
 const toDateOnly = (date: Date | null): string | null => date?.toISOString().slice(0, 10) ?? null;
-
-export interface OnlyOfficeSaveContext {
-  sessionId: string;
-  expectedObjectKey: string;
-  callbackId: string;
-  complete: boolean;
-}
 
 export interface UploadInput {
   buffer?: Buffer;
@@ -194,6 +188,7 @@ export class StorageService {
       take: 500,
       select: {
         id: true,
+        objectKey: true,
         originalName: true,
         mimeType: true,
         sizeBytes: true,
@@ -465,6 +460,7 @@ export class StorageService {
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
+          objectKey: true,
           originalName: true,
           mimeType: true,
           sizeBytes: true,
@@ -474,11 +470,12 @@ export class StorageService {
           expiryDate: true,
           initialContentDraft: true,
         },
-      }).then((rows) => rows.map(({ originalName, expiryDate, ...file }) => ({
+      }).then((rows) => rows.map(({ objectKey, originalName, expiryDate, ...file }) => ({
         ...file,
         name: originalName,
         sizeBytes: file.sizeBytes.toString(),
         expiresAt: toDateOnly(expiryDate),
+        etag: fileEtag(objectKey),
       }))),
     ]);
     return { folderId: folderId ?? null, folders, files };
@@ -737,6 +734,7 @@ export class StorageService {
     directoryPath: string[] = [],
     initialContentDraft = false,
     encryptedMetadata?: EncryptedUploadMetadata,
+    scanSourceFileId?: string,
   ) {
     await this.cleanExpiredReservations(userId);
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -759,6 +757,19 @@ export class StorageService {
           }
           const subscription = await tx.subscription.findUnique({ where: { userId } });
           if (!subscription) throw new NotFoundException('Subscription not found');
+          if (scanSourceFileId) {
+            const source = await tx.storedFile.findFirst({
+              where: {
+                id: scanSourceFileId,
+                userId,
+                workspaceId: null,
+                status: StoredFileStatus.READY,
+                deletedAt: null,
+              },
+              select: { id: true },
+            });
+            if (!source) throw new NotFoundException('Source scan file not found');
+          }
           const plan = await this.plans.currentPlan(subscription, tx);
           const entitlements = await this.plans.getEntitlements(plan, tx);
           assertPlanFileSize(plan, Number(sizeBytes));
@@ -806,6 +817,7 @@ export class StorageService {
               status: StoredFileStatus.UPLOADING,
               uploadSource: requiredFeature === 'canScanDocuments' ? 'SCAN' : 'STANDARD',
               initialContentDraft,
+              scanSourceFileId: scanSourceFileId ?? null,
             },
           });
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -842,6 +854,7 @@ export class StorageService {
     relativePath?: string,
     initialContentDraft = false,
     encryptedMetadata?: EncryptedUploadMetadata,
+    scanSourceFileId?: string,
   ) {
     if (!isUploadInput(file)) throw new BadRequestException('The uploaded file size is invalid');
     if (!Number.isSafeInteger(file.size)) {
@@ -866,6 +879,7 @@ export class StorageService {
       directoryPath,
       initialContentDraft,
       encryptedMetadata,
+      scanSourceFileId,
     );
     const name = encryptedMetadata ? 'encrypted file' : this.safeName(file.originalname);
     const mimeType = encryptedMetadata ? 'application/octet-stream' : (file.mimetype || 'application/octet-stream').slice(0, 255);
@@ -963,12 +977,12 @@ export class StorageService {
     }
   }
 
-  async uploadScan(userId: string, file: UploadInput, folderId?: string) {
+  async uploadScan(userId: string, file: UploadInput, folderId?: string, scanSourceFileId?: string) {
     const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
     if (!subscription) throw new NotFoundException('Subscription not found');
     const plan = await this.plans.currentPlan(subscription);
     await this.plans.requireFeature(plan, 'canScanDocuments');
-    return this.upload(userId, file, folderId, 'canScanDocuments');
+    return this.upload(userId, file, folderId, 'canScanDocuments', undefined, undefined, false, undefined, scanSourceFileId);
   }
 
   async replaceContent(
@@ -976,7 +990,7 @@ export class StorageService {
     fileId: string,
     replacement: UploadInput,
     _changeSummary?: string,
-    onlyOffice?: OnlyOfficeSaveContext,
+    expectedEtag?: string,
   ) {
     if (!isUploadInput(replacement)) {
       throw new BadRequestException('The uploaded file is invalid');
@@ -989,7 +1003,6 @@ export class StorageService {
         workspaceId: null,
         status: StoredFileStatus.READY,
         deletedAt: null,
-        ...(onlyOffice ? { objectKey: onlyOffice.expectedObjectKey } : {}),
       },
       select: {
         id: true,
@@ -1003,6 +1016,8 @@ export class StorageService {
       },
     });
     if (!current) throw new NotFoundException('File not found');
+    assertFileIfMatch(expectedEtag);
+    if (expectedEtag !== fileEtag(current.objectKey)) throwFilePreconditionFailed();
     const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
     if (!subscription) throw new NotFoundException('Subscription not found');
     const plan = await this.plans.currentPlan(subscription);
@@ -1070,7 +1085,7 @@ export class StorageService {
             initialContentDraft: false,
           },
         });
-        if (!updated.count) throw new ConflictException('This file changed while you were editing. Reload it and try again.');
+        if (!updated.count) throwFilePreconditionFailed();
         await tx.storedFileVersion.create({
           data: {
             storedFileId: current.id,
@@ -1085,23 +1100,6 @@ export class StorageService {
           await tx.storedFileVersion.deleteMany({
             where: { id: { in: prunedVersions.map((version) => version.id) }, storedFileId: current.id },
           });
-        }
-        if (onlyOffice) {
-          const session = await tx.onlyOfficeEditorSession.updateMany({
-            where: {
-              id: onlyOffice.sessionId,
-              storedFileId: current.id,
-              baseObjectKey: onlyOffice.expectedObjectKey,
-              expiresAt: { gt: new Date() },
-              completedAt: null,
-            },
-            data: {
-              baseObjectKey: nextKey,
-              lastCallbackId: onlyOffice.callbackId,
-              ...(onlyOffice.complete ? { completedAt: new Date() } : {}),
-            },
-          });
-          if (!session.count) throw new ConflictException('This ONLYOFFICE editing session is no longer active.');
         }
       });
     } catch (error) {
@@ -1124,6 +1122,7 @@ export class StorageService {
       name: current.originalName,
       mimeType: contentType,
       sizeBytes: nextSize.toString(),
+      etag: fileEtag(nextKey),
     };
   }
 
@@ -1177,7 +1176,7 @@ export class StorageService {
     return /^(?:image\/(?:jpeg|png|gif|webp|avif)|application\/pdf|text\/plain|audio\/(?:mpeg|ogg|wav|webm)|video\/(?:mp4|ogg|webm))$/i.test(mimeType);
   }
 
-  async getOnlyOfficeDocument(userId: string, fileId: string) {
+  async getZohoOfficeDocument(userId: string, fileId: string) {
     const file = await this.prisma.storedFile.findFirst({
       where: {
         id: fileId,
@@ -1199,7 +1198,7 @@ export class StorageService {
       },
     });
     if (!file) throw new NotFoundException('File not found');
-    if (file.encrypted) throw new ForbiddenException('Encrypted files cannot be opened in ONLYOFFICE.');
+    if (file.encrypted) throw new ForbiddenException('Encrypted files cannot be opened in Zoho Office Integrator.');
     const subscription = await this.prisma.subscription.findUnique({ where: { userId } });
     if (!subscription) throw new NotFoundException('Subscription not found');
     const plan = await this.plans.currentPlan(subscription);
@@ -1416,10 +1415,46 @@ export class StorageService {
     });
     if (!file) throw new NotFoundException('File not found');
     try {
-      return { ...(await this.objects.get(file.objectKey)), name: file.originalName, contentType: file.mimeType };
+      return {
+        ...(await this.objects.get(file.objectKey)),
+        name: file.originalName,
+        contentType: file.mimeType,
+        etag: fileEtag(file.objectKey),
+      };
     } catch (error) {
       if (error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
       this.logger.error(`Object storage read failed for file ${fileId} (${storageFailureContext(error)})`);
+      throw new ServiceUnavailableException('File storage is temporarily unavailable.');
+    }
+  }
+
+  async downloadZohoOfficeDocument(userId: string, fileId: string, expectedObjectKey: string) {
+    const file = await this.prisma.storedFile.findFirst({
+      where: {
+        id: fileId,
+        userId,
+        workspaceId: null,
+        eventId: null,
+        status: StoredFileStatus.READY,
+        deletedAt: null,
+      },
+      select: { objectKey: true, originalName: true, mimeType: true, encrypted: true },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    if (file.objectKey !== expectedObjectKey) {
+      throw new ConflictException('The document changed. Reopen the latest version before editing.');
+    }
+    if (file.encrypted) throw new ForbiddenException('Encrypted files cannot be opened in Zoho Office Integrator.');
+    try {
+      return {
+        ...(await this.objects.get(expectedObjectKey)),
+        name: file.originalName,
+        contentType: file.mimeType,
+        etag: fileEtag(expectedObjectKey),
+      };
+    } catch (error) {
+      if (error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
+      this.logger.error(`Zoho document read failed for file ${fileId} (${storageFailureContext(error)})`);
       throw new ServiceUnavailableException('File storage is temporarily unavailable.');
     }
   }
