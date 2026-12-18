@@ -2888,6 +2888,12 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
 @media (max-width: 760px) {
   .file-viewer-dialog { width: calc(100vw - 24px); height: calc(100dvh - 24px); }
   .file-viewer-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 12px; }
+  .file-viewer-actions { display: grid; grid-column: 1 / -1; width: 100%; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; overflow: visible; padding-bottom: 0; }
+  .file-viewer-actions .button { min-width: 0; min-height: 44px; justify-content: center; padding-inline: 8px; white-space: normal; }
+  .file-viewer-actions .icon-button { width: 44px; height: 44px; justify-self: start; }
+  .file-viewer-actions .file-viewer-fullscreen { justify-self: end; }
+  .docx-viewer-toolbar { flex-wrap: wrap; justify-content: center; }
+  .docx-viewer-toolbar > .button { min-height: 40px; flex: 1 0 100%; justify-content: center; }
   .docx-viewer-toolbar { min-height: 42px; padding-inline: 8px; }
   .docx-viewer-toolbar button { width: 36px; height: 36px; }
   .docx-preview-pages > .imara-docx-wrapper { padding: 16px 8px; }
@@ -2947,9 +2953,11 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
   .file-viewer-dialog, .file-viewer-dialog.is-fullscreen { width: 100%; height: 100dvh; max-height: 100dvh; min-height: 0; border: 0; border-radius: 0; }
   .file-viewer-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: max(12px, env(safe-area-inset-top)) 12px 12px; }
   .file-viewer-file { min-width: 0; }
-  .file-viewer-actions { grid-column: 1 / -1; width: 100%; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
-  .file-viewer-actions .button { flex: none; white-space: nowrap; }
-  .file-viewer-actions .icon-button { flex: none; }
+  .file-viewer-actions { display: grid; grid-column: 1 / -1; width: 100%; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; overflow: visible; padding-bottom: 0; }
+  .file-viewer-actions .button { min-width: 0; min-height: 44px; justify-content: center; padding-inline: 8px; white-space: normal; }
+  .file-viewer-actions .icon-button { width: 44px; height: 44px; justify-self: start; }
+  .file-viewer-actions .file-viewer-fullscreen { justify-self: end; }
+  .file-viewer-header { align-items: start; }
   .file-text-editor { padding: 16px; }
   .office-preview-toolbar { align-items: center; gap: 8px; padding: 8px 10px; }
   .office-preview-toolbar:not(.pdf-editor-toolbar) > input { min-width: 100%; }
@@ -2973,8 +2981,12 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
   .word-editor-save { order: 4; }
   .word-editor-cancel { order: 5; }
   .word-editor-scroll { padding: 14px 10px 28px; }
-  .word-editor-page { width: 100%; min-height: 100%; padding: 34px 26px; }
+  .word-editor-page { width: 100%; min-height: 100%; padding: 24px 16px; }
   .word-editor-canvas { min-height: 65vh; }
+  .zoho-office-editor-header { align-items: flex-start; flex-direction: column; padding: 10px 12px; }
+  .zoho-office-editor-actions { width: 100%; flex-wrap: wrap; }
+  .zoho-office-editor-actions .button { min-height: 42px; flex: 1 1 auto; justify-content: center; }
+  .zoho-office-editor-footer { align-items: flex-start; flex-direction: column; padding: 8px 10px; }
   .office-slide-card { min-height: 260px; padding: 24px; }
   .office-slide-toolbar > .button { min-height: 44px; }
 }

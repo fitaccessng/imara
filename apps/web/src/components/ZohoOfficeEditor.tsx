@@ -101,6 +101,7 @@ export function ZohoOfficeEditor({ sessionUrl, readUrl, documentName, onSaved, o
           if (!active) return;
           await callbacksRef.current.onSaved(updatedBlob, etag);
           if (!active) return;
+          callbacksRef.current.onDirtyChange(false);
           savedAtRef.current = status.lastSavedAt;
           setSavedAt(status.lastSavedAt);
         }

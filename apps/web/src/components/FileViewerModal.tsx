@@ -101,7 +101,7 @@ export function FileViewerModal({ file, readUrl, saveUrl, indexUrl = `/files/${f
     const extension = file.name.split(".").pop()?.toLowerCase();
     if (["xlsx", "xls", "csv", "tsv"].includes(extension ?? "")) {
       void import("@e965/xlsx").catch(() => undefined);
-    } else if (["docx", "pptx", "wps"].includes(extension ?? "")) {
+    } else if (["pptx", "wps"].includes(extension ?? "")) {
       void import("jszip").catch(() => undefined);
     }
     void apiBlobWithEtag(readUrl).then(async ({ blob: contents, etag: currentEtag }) => {

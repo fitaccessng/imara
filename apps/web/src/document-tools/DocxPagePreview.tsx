@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, LoaderCircle, Minus, Pencil, Plus } from "lucide-react";
 
 const RENDER_OPTIONS = {
   className: "imara-docx",
@@ -10,7 +10,7 @@ const RENDER_OPTIONS = {
   useBase64URL: true,
 };
 
-export function DocxPagePreview({ blob }: { blob: Blob }) {
+export function DocxPagePreview({ blob, onEdit, editLoading = false }: { blob: Blob; onEdit?: () => void; editLoading?: boolean }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const stylesRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -134,6 +134,7 @@ export function DocxPagePreview({ blob }: { blob: Blob }) {
               <span>{zoom}%</span>
               <button type="button" aria-label="Zoom in" title="Zoom in" disabled={zoom >= 150} onClick={() => changeZoom(10)}><Plus size={15} /></button>
             </div>
+            {onEdit && <button className="button button-outline" type="button" disabled={editLoading} onClick={onEdit}>{editLoading ? <LoaderCircle size={14} className="file-viewer-spinner" /> : <Pencil size={14} />}{editLoading ? "Preparing…" : "Edit document"}</button>}
           </div>
           <div className="docx-preview-styles" ref={stylesRef} />
           <div className="docx-preview-pages" ref={pagesRef} />

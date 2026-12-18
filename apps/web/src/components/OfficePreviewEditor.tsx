@@ -552,6 +552,8 @@ function displayCell(cell: SpreadsheetCell | undefined, raw = false): string {
 export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editorSessionUrl, canEdit, maxUploadBytes, onSaved, onDirtyChange, onSave }: OfficePreviewEditorProps) {
   const [preview, setPreview] = useState<OfficePreviewData | null>(null);
   const [activeSheet, setActiveSheet] = useState("");
+  const [wordModelRequested, setWordModelRequested] = useState(Boolean(file.initialContentDraft));
+  const [wordModelLoading, setWordModelLoading] = useState(false);
   const [editing, setEditing] = useState(() =>
     Boolean(file.initialContentDraft && ["docx", "pdf"].includes(extensionOf(file.name)))
   );
@@ -602,6 +604,12 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
 
   function recordSaveError(reason: unknown, fallback: string) {
     setError(reason instanceof Error ? reason.message : fallback);
+  }
+
+  function prepareWordForEditing() {
+    setError("");
+    setWordModelLoading(true);
+    setWordModelRequested(true);
   }
 
   async function preparePdfForEditing() {
@@ -788,7 +796,9 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
     let active = true;
     setPreview(null);
     setError("");
-    if (pdf || extension === "doc") return () => { active = false; };
+    if (pdf || extension === "doc" || (extension === "docx" && !wordModelRequested)) {
+      return () => { active = false; };
+    }
 
     void loadOfficePreview(file, blob)
       .then((result) => {
@@ -807,12 +817,18 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
         if (canEdit && result.paragraphs?.length && result.paragraphs.every((paragraph) => !paragraph.trim())) {
           setEditing(true);
         }
+        if (extension === "docx" && wordModelRequested && canEdit && !result.wordReadOnlyReason) {
+          setEditing(true);
+        }
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "This file could not be previewed.");
+      })
+      .finally(() => {
+        if (active) setWordModelLoading(false);
       });
     return () => { active = false; };
-  }, [file, blob, canEdit, extension, pdf]);
+  }, [file, blob, canEdit, extension, pdf, wordModelRequested]);
 
   useEffect(() => {
     if (editing && preview?.paragraphs && wordEditorRef.current) {
@@ -1404,6 +1420,15 @@ export function OfficePreviewEditor({ file, blob, etag, saveUrl, readUrl, editor
             ? <button className="button button-green" type="button" onClick={() => setZohoEditing(true)}><Pencil size={15} />Edit document</button>
             : <p className="zoho-office-intro-note">{canEdit ? "Connect to the internet to edit this document while preserving its formatting." : "You have view-only access to this document."}</p>}
         </div>
+      </div>
+    );
+  }
+
+  if (extension === "docx" && !preview?.paragraphs) {
+    return (
+      <div className="office-preview office-document-preview">
+        <DocxPagePreview blob={blob} onEdit={canEdit ? prepareWordForEditing : undefined} editLoading={wordModelLoading} />
+        {error && <p className="form-alert office-preview-error" role="alert"><PlanLimitMessage message={error} /></p>}
       </div>
     );
   }
