@@ -466,18 +466,16 @@ export class ZohoOfficeService {
     expires: string,
     signature: string,
     uploads: Express.Multer.File[] = [],
-    rawFields?: unknown,
+    _rawFields?: unknown,
   ) {
-    const session = await this.authorizedCallbackSession(sessionId, expires, signature);
-    if (!session.canEdit) throw new ForbiddenException('This editor session is read-only.');
-    if (rawFields && typeof rawFields === 'object' && !Array.isArray(rawFields)) {
-      const fields = rawFields as Record<string, unknown>;
-      for (const field of ['id', 'session_id']) {
-        if (fields[field] !== undefined && String(fields[field]) !== session.id) {
-          throw new UnauthorizedException('Zoho returned an invalid editor session identifier.');
-        }
-      }
+    let session: EditorSession;
+    try {
+      session = await this.authorizedCallbackSession(sessionId, expires, signature);
+    } catch (error) {
+      this.logger.warn(`Zoho save callback authorization rejected: session=${sessionId}`);
+      throw error;
     }
+    if (!session.canEdit) throw new ForbiddenException('This editor session is read-only.');
     if (uploads.length !== 1 || !Buffer.isBuffer(uploads[0].buffer)) {
       throw new BadRequestException('Zoho did not return a valid edited document.');
     }
