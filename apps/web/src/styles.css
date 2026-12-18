@@ -2859,6 +2859,15 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
 .zoho-office-editor-footer { display: flex; min-height: 34px; flex: none; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #e1e8e2; background: #fff; padding: 6px 12px; color: #748278; font-size: 10px; }
 .zoho-office-editor-footer span { display: inline-flex; align-items: center; gap: 5px; }
 .zoho-office-editor-footer span:first-child svg { color: #168d34; }
+.document-save-modal-backdrop { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; overflow-y: auto; background: rgba(16, 43, 35, .48); padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); }
+.document-save-modal { position: relative; display: grid; width: min(420px, 100%); justify-items: center; gap: 12px; border: 1px solid #dfe9e1; border-radius: 12px; background: #fff; padding: 30px 24px 24px; box-shadow: 0 22px 65px rgba(13, 35, 27, .24); text-align: center; }
+.document-save-modal-close { position: absolute; top: 10px; right: 10px; }
+.document-save-modal-icon { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 50%; background: #eaf7ed; color: #168d34; }
+.document-save-modal h2 { margin: 0; color: #173328; font-size: 20px; font-weight: 700; }
+.document-save-modal p { margin: 0; color: #617168; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.document-save-modal p strong { color: #263d32; }
+.document-save-modal small { color: #7d8b81; font-size: 11px; }
+.document-save-modal-done { width: 100%; min-height: 44px; justify-content: center; margin-top: 4px; }
 .zoho-office-intro { display: flex; width: min(660px, calc(100% - 40px)); min-height: 340px; flex: 1; flex-direction: column; align-items: flex-start; justify-content: center; margin: auto; padding: clamp(24px, 6vw, 64px); }
 .zoho-office-intro-mark { width: 48px; height: 48px; margin-bottom: 26px; border-radius: 13px; font-size: 21px; }
 .zoho-office-eyebrow { margin: 0 0 9px; color: #48885a; font-size: 10px; font-weight: 750; letter-spacing: .12em; }
@@ -2893,7 +2902,7 @@ body { background: #f7f9fc; color: #172b3a; font-size: 14px; }
   .file-viewer-actions .icon-button { width: 44px; height: 44px; justify-self: start; }
   .file-viewer-actions .file-viewer-fullscreen { justify-self: end; }
   .docx-viewer-toolbar { flex-wrap: wrap; justify-content: center; }
-  .docx-viewer-toolbar > .button { min-height: 40px; flex: 1 0 100%; justify-content: center; }
+  .docx-viewer-toolbar > .button { display: inline-flex; width: 100%; min-width: 0; min-height: 44px; flex: 1 0 100%; align-items: center; justify-content: center; white-space: normal; }
   .docx-viewer-toolbar { min-height: 42px; padding-inline: 8px; }
   .docx-viewer-toolbar button { width: 36px; height: 36px; }
   .docx-preview-pages > .imara-docx-wrapper { padding: 16px 8px; }

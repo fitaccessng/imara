@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, LoaderCircle } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ExternalLink, LoaderCircle, X } from "lucide-react";
 import { apiBlobWithEtag, apiRequest } from "../lib/api";
 
 interface ZohoEditorSession {
@@ -59,6 +59,7 @@ export function ZohoOfficeEditor({ sessionUrl, readUrl, documentName, onSaved, o
   const [session, setSession] = useState<ZohoEditorSession | null>(null);
   const [error, setError] = useState("");
   const [savedAt, setSavedAt] = useState("");
+  const [saveConfirmationOpen, setSaveConfirmationOpen] = useState(false);
   const savedAtRef = useRef("");
   const callbacksRef = useRef({ onSaved, onDirtyChange });
   callbacksRef.current = { onSaved, onDirtyChange };
@@ -104,6 +105,7 @@ export function ZohoOfficeEditor({ sessionUrl, readUrl, documentName, onSaved, o
           callbacksRef.current.onDirtyChange(false);
           savedAtRef.current = status.lastSavedAt;
           setSavedAt(status.lastSavedAt);
+          setSaveConfirmationOpen(true);
         }
       } catch (reason) {
         if (!active) return;
@@ -154,6 +156,16 @@ export function ZohoOfficeEditor({ sessionUrl, readUrl, documentName, onSaved, o
         <span>{savedAt ? <><Check size={14} />Changes are saved to this document in IMARA.</> : "Save in the editor to write your changes back to this file."}</span>
         <span>Formatting stays with the original document.</span>
       </footer>
+      {saveConfirmationOpen && <div className="document-save-modal-backdrop">
+        <section className="document-save-modal" role="dialog" aria-modal="true" aria-labelledby="document-save-modal-title">
+          <button className="icon-button document-save-modal-close" type="button" aria-label="Close save confirmation" onClick={() => setSaveConfirmationOpen(false)}><X size={18} /></button>
+          <span className="document-save-modal-icon"><CheckCircle2 size={26} /></span>
+          <h2 id="document-save-modal-title">Document saved</h2>
+          <p><strong>{documentName}</strong> was saved to your IMARA files.</p>
+          {savedAt && <small>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(savedAt))}</small>}
+          <button className="button button-green document-save-modal-done" type="button" onClick={() => setSaveConfirmationOpen(false)}>Done</button>
+        </section>
+      </div>}
     </section>
   );
 }
