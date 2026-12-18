@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { getSessionConfig } from './auth/session-config';
+import { isSignedZohoCallbackRequest } from './origin-policy';
 
 async function bootstrap() {
   getSessionConfig();
@@ -27,7 +28,7 @@ async function bootstrap() {
   });
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
-    if (origin && !origins.includes(origin)) {
+    if (!isSignedZohoCallbackRequest(req.method, req.path) && origin && !origins.includes(origin)) {
       res.status(403).json({ statusCode: 403, message: 'Origin not allowed' });
       return;
     }
